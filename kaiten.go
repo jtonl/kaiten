@@ -32,13 +32,13 @@ func NewVideoServer(port, videoDir string) *VideoServer {
 	}
 }
 
-func (vs *VideoServer) Start() {
+func (s *VideoServer) Start() {
 	// Set up HTTP handler with logging middleware
-	http.HandleFunc("/", vs.loggingMiddleware(vs.handleRequest))
+	http.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
 
 	// Create HTTP server
 	server := &http.Server{
-		Addr: ":" + vs.port,
+		Addr: ":" + s.port,
 	}
 
 	// Set up graceful shutdown
@@ -47,10 +47,10 @@ func (vs *VideoServer) Start() {
 
 	// Start server in a goroutine
 	go func() {
-		fmt.Printf("Starting video streaming server on port %s\n", vs.port)
-		fmt.Printf("Serving files from: %s\n", vs.videoDir)
-		fmt.Printf("Access videos at: http://0.0.0.0:%s/filename.mkv\n", vs.port)
-		fmt.Printf("Health check available at: http://0.0.0.0:%s/health\n", vs.port)
+		fmt.Printf("Starting video streaming server on port %s\n", s.port)
+		fmt.Printf("Serving files from: %s\n", s.videoDir)
+		fmt.Printf("Access videos at: http://0.0.0.0:%s/filename.mkv\n", s.port)
+		fmt.Printf("Health check available at: http://0.0.0.0:%s/health\n", s.port)
 
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("Server error: %v", err)
@@ -74,7 +74,7 @@ func (vs *VideoServer) Start() {
 }
 
 // loggingMiddleware wraps the handler with structured logging
-func (vs *VideoServer) loggingMiddleware(next http.HandlerFunc) http.HandlerFunc {
+func (s *VideoServer) loggingMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 
@@ -118,10 +118,10 @@ func (lrw *loggingResponseWriter) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (vs *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
+func (s *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// Handle health check endpoint
 	if r.URL.Path == "/health" {
-		uptime := time.Since(vs.startTime)
+		uptime := time.Since(s.startTime)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintf(w, `{"status":"ok","uptime":"%s"}`, uptime.String())
@@ -130,10 +130,10 @@ func (vs *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 
 	// Get file path from URL
 	filePath := strings.TrimPrefix(r.URL.Path, "/")
-	fullPath := filepath.Join(vs.videoDir, filePath)
+	fullPath := filepath.Join(s.videoDir, filePath)
 
 	// Security check - prevent directory traversal
-	absVideoDir, _ := filepath.Abs(vs.videoDir)
+	absVideoDir, _ := filepath.Abs(s.videoDir)
 	absFullPath, _ := filepath.Abs(fullPath)
 	if !strings.HasPrefix(absFullPath, absVideoDir) {
 		http.Error(w, "Access denied", http.StatusForbidden)
@@ -144,7 +144,7 @@ func (vs *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 	fileInfo, err := os.Stat(fullPath)
 	if os.IsNotExist(err) || fileInfo.IsDir() {
 		if r.URL.Path == "/" {
-			vs.listFiles(w, r)
+			s.listFiles(w, r)
 			return
 		}
 		http.Error(w, "File not found", http.StatusNotFound)
@@ -165,7 +165,7 @@ func (vs *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// Handle range requests for seeking support
 	rangeHeader := r.Header.Get("Range")
 	if rangeHeader != "" {
-		vs.handleRangeRequest(w, r, fullPath, fileSize, rangeHeader)
+		s.handleRangeRequest(w, r, fullPath, fileSize, rangeHeader)
 	} else {
 		// Serve entire file
 		w.Header().Set("Content-Length", strconv.FormatInt(fileSize, 10))
@@ -181,7 +181,7 @@ func (vs *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (vs *VideoServer) handleRangeRequest(w http.ResponseWriter, r *http.Request, filePath string, fileSize int64, rangeHeader string) {
+func (s *VideoServer) handleRangeRequest(w http.ResponseWriter, r *http.Request, filePath string, fileSize int64, rangeHeader string) {
 	// Parse range header (e.g., "bytes=0-1023")
 	re := regexp.MustCompile(`bytes=(\d+)-(\d*)`)
 	matches := re.FindStringSubmatch(rangeHeader)
@@ -256,7 +256,7 @@ func (vs *VideoServer) handleRangeRequest(w http.ResponseWriter, r *http.Request
 	}
 }
 
-func (vs *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
+func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html")
 
 	// Get video files
@@ -271,14 +271,14 @@ func (vs *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var files []FileInfo
-	filepath.Walk(vs.videoDir, func(path string, info os.FileInfo, err error) error {
+	filepath.Walk(s.videoDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
 		}
 
 		ext := strings.ToLower(filepath.Ext(path))
 		if videoExtensions[ext] {
-			relPath, _ := filepath.Rel(vs.videoDir, path)
+			relPath, _ := filepath.Rel(s.videoDir, path)
 			files = append(files, FileInfo{
 				Name:     relPath,
 				SizeMB:   float64(info.Size()) / 1024.0 / 1024.0,
@@ -333,16 +333,27 @@ type FileInfo struct {
 	FullPath string
 }
 
+// firstEnv returns the value of the first set, non-empty variable in keys.
+// The VS_ names predate the rename to kaiten and are still honoured.
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func main() {
 	// Default values
 	videoDir := "."
 	port := "32767"
 
 	// Check environment variables first
-	if envPort := os.Getenv("VS_PORT"); envPort != "" {
+	if envPort := firstEnv("KAITEN_PORT", "VS_PORT"); envPort != "" {
 		port = envPort
 	}
-	if envDir := os.Getenv("VS_DIR"); envDir != "" {
+	if envDir := firstEnv("KAITEN_DIR", "VS_DIR"); envDir != "" {
 		videoDir = envDir
 	}
 

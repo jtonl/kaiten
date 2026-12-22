@@ -11,16 +11,16 @@ This is a lightweight HTTP video streaming server written in Go that serves vide
 ### Build and Run
 ```bash
 # Build the application
-go build vs.go
+go build
 
 # Run with default settings (port 32767, current directory)
-./vs
+./kaiten
 
 # Run with custom video directory
-./vs /path/to/your/movies
+./kaiten /path/to/your/movies
 
 # Run with custom directory and port
-./vs /path/to/movies 8080
+./kaiten /path/to/movies 8080
 ```
 
 ### Testing
@@ -44,7 +44,7 @@ curl -H "Range: bytes=0-1048576" http://localhost:32767/test-video.mkv
 ### Go Module Management
 ```bash
 # Initialize/update go.mod
-go mod init vs
+go mod init kaiten
 go mod tidy
 ```
 
@@ -78,20 +78,20 @@ go mod verify
 
 ### Core Components
 
-**VideoServer struct (vs.go:17-20)**: Main server structure containing port and video directory configuration.
+**VideoServer struct (kaiten.go:17-20)**: Main server structure containing port and video directory configuration.
 
-**HTTP Handler (vs.go:39-91)**: Single handler function that:
+**HTTP Handler (kaiten.go:39-91)**: Single handler function that:
 - Implements directory traversal protection
 - Serves file listing at root path
 - Handles both full file requests and HTTP range requests
 - Supports seeking through range request parsing
 
-**Range Request Handler (vs.go:93-166)**: Implements HTTP/1.1 Range Requests (RFC 7233) for video seeking:
+**Range Request Handler (kaiten.go:93-166)**: Implements HTTP/1.1 Range Requests (RFC 7233) for video seeking:
 - Parses `Range: bytes=start-end` headers
 - Streams 1MB chunks to avoid memory issues
 - Enables instant seeking in media players
 
-**File Browser (vs.go:168-237)**: HTML template-based file listing with:
+**File Browser (kaiten.go:168-237)**: HTML template-based file listing with:
 - Video file filtering (.mkv, .mp4, .avi, .mov, .wmv, .flv, .webm)
 - File size display
 - Direct streaming links
@@ -107,10 +107,10 @@ go mod verify
 
 ```bash
 # Set custom port (alternative to command line)
-export VS_PORT=32767
+export KAITEN_PORT=32767
 
 # Set custom video directory (alternative to command line)
-export VS_DIR=/path/to/videos
+export KAITEN_DIR=/path/to/videos
 ```
 
 ## Development Notes
@@ -118,7 +118,7 @@ export VS_DIR=/path/to/videos
 - The server uses `filepath.Join()` and `filepath.Abs()` for secure path handling
 - Range request parsing uses regex: `bytes=(\d+)-(\d*)`
 - File streaming uses `io.CopyN()` for memory-efficient chunked transfer
-- The web interface template is embedded directly in the code (vs.go:200-233)
+- The web interface template is embedded directly in the code (kaiten.go:200-233)
 - Supports both full file serving and partial content (HTTP 206) responses
 
 ## Security Considerations
@@ -151,23 +151,23 @@ export VS_DIR=/path/to/videos
 ## Build and Deployment
 ```bash
 # Build for current platform
-go build vs.go
+go build
 
 # Build for specific platforms (based on CI configuration)
-GOOS=linux GOARCH=amd64 go build -o vs-linux-amd64 vs.go
-GOOS=windows GOARCH=amd64 go build -o vs-windows-amd64.exe vs.go
-GOOS=darwin GOARCH=amd64 go build -o vs-darwin-amd64 vs.go
+GOOS=linux GOARCH=amd64 go build -o kaiten-linux-amd64 .
+GOOS=windows GOARCH=amd64 go build -o kaiten-windows-amd64.exe .
+GOOS=darwin GOARCH=amd64 go build -o kaiten-darwin-amd64 .
 ```
 
 ## Single File Architecture
-This application consists of a single Go file (`vs.go`) with no external dependencies. Key implementation details:
-- Main HTTP handler at vs.go:39-91 processes all requests
-- Range request logic at vs.go:93-166 implements RFC 7233 for video seeking
-- File browser template embedded at vs.go:200-233 for web interface
-- Security via filepath.Abs() prefix checking at vs.go:44-50
+This application consists of a single Go file (`kaiten.go`) with no external dependencies. Key implementation details:
+- Main HTTP handler at kaiten.go:39-91 processes all requests
+- Range request logic at kaiten.go:93-166 implements RFC 7233 for video seeking
+- File browser template embedded at kaiten.go:200-233 for web interface
+- Security via filepath.Abs() prefix checking at kaiten.go:44-50
 
 ## Test Coverage
-The test suite (`vs_test.go`) provides comprehensive coverage:
+The test suite (`kaiten_test.go`) provides comprehensive coverage:
 - **HTTP Server Tests**: Full file serving, error handling, status codes
 - **Range Request Tests**: Valid ranges, invalid ranges, open-ended ranges, partial content
 - **Security Tests**: Directory traversal prevention, access control

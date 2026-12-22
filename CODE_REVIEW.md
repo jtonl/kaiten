@@ -15,19 +15,19 @@ The codebase demonstrates exceptional engineering practices with clean architect
 ## 🏆 Major Strengths
 
 ### Architecture & Design Excellence
-- **Clean separation of concerns** - `VideoServer` struct encapsulates functionality well (vs.go:17-20)
+- **Clean separation of concerns** - `VideoServer` struct encapsulates functionality well (kaiten.go:17-20)
 - **Zero dependencies** - Standard library only, reducing attack surface and maintenance overhead
-- **RFC 7233 compliance** - Professional HTTP Range Requests implementation for video seeking (vs.go:93-166)
+- **RFC 7233 compliance** - Professional HTTP Range Requests implementation for video seeking (kaiten.go:93-166)
 - **Single-file architecture** - 271 lines of clean, maintainable code
 
 ### Security Implementation
-- **Directory traversal protection** - Robust implementation using `filepath.Abs()` prefix checking (vs.go:44-50)
-- **Input validation** - Regex-based range header parsing with comprehensive error handling (vs.go:95-101)
-- **Safe MIME handling** - Proper content type detection with fallback (vs.go:65-68)
+- **Directory traversal protection** - Robust implementation using `filepath.Abs()` prefix checking (kaiten.go:44-50)
+- **Input validation** - Regex-based range header parsing with comprehensive error handling (kaiten.go:95-101)
+- **Safe MIME handling** - Proper content type detection with fallback (kaiten.go:65-68)
 - **Security testing** - Comprehensive directory traversal attack prevention tests
 
 ### Performance Optimization
-- **Memory-efficient streaming** - 1MB chunked transfer prevents memory exhaustion (vs.go:146-165)
+- **Memory-efficient streaming** - 1MB chunked transfer prevents memory exhaustion (kaiten.go:146-165)
 - **Concurrent request handling** - Go's built-in HTTP server supports concurrent connections
 - **Optimized performance** - Benchmarks show excellent response times:
   - Range requests: 12,155 ns/op (Outstanding)
@@ -53,7 +53,7 @@ The codebase demonstrates exceptional engineering practices with clean architect
 
 | Metric | Score | Evidence |
 |--------|-------|----------|
-| Code Coverage | 71.7% | Comprehensive test suite (vs_test.go) |
+| Code Coverage | 71.7% | Comprehensive test suite (kaiten_test.go) |
 | Cyclomatic Complexity | Low | Single responsibility functions |
 | Technical Debt | Minimal | Clean, maintainable code with no TODOs |
 | Security Score | 8/10 | Strong practices, documented considerations |
@@ -188,11 +188,11 @@ TestSubdirectoryAccess                 // Nested directory support
 
 | Security Check | Status | Implementation | Location |
 |---------------|--------|----------------|----------|
-| Directory traversal protection | ✅ | `filepath.Abs()` validation | vs.go:44-50 |
-| Input validation | ✅ | Regex + error handling | vs.go:95-101 |
+| Directory traversal protection | ✅ | `filepath.Abs()` validation | kaiten.go:44-50 |
+| Input validation | ✅ | Regex + error handling | kaiten.go:95-101 |
 | Error message security | ✅ | Generic error responses | Throughout |
-| File access controls | ✅ | Read-only operations | vs.go:82-89 |
-| Security testing | ✅ | Attack vector validation | vs_test.go:79-101 |
+| File access controls | ✅ | Read-only operations | kaiten.go:82-89 |
+| Security testing | ✅ | Attack vector validation | kaiten_test.go:79-101 |
 | Authentication | ⚠️ | Not implemented (by design) | N/A |
 | Rate limiting | ⚠️ | Not implemented | N/A |
 | HTTPS support | ⚠️ | HTTP only | N/A |
@@ -225,7 +225,7 @@ TestSubdirectoryAccess                 // Nested directory support
 
 ### Design Pattern Excellence
 - **Single Responsibility Principle** - Well-applied across all functions
-- **Constructor Pattern** - Clean `NewVideoServer()` factory (vs.go:22-27)
+- **Constructor Pattern** - Clean `NewVideoServer()` factory (kaiten.go:22-27)
 - **Strategy Pattern** - Range vs full file serving strategies
 - **Template Method** - Consistent request handling with specialized processing
 

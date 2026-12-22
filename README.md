@@ -1,4 +1,4 @@
-# Video "vs" Server
+# kaiten
 
 A lightweight, high-performance HTTP video streaming server written in Go. Stream your video files directly to any media player that supports HTTP range requests - no transcoding required!
 
@@ -19,15 +19,15 @@ A lightweight, high-performance HTTP video streaming server written in Go. Strea
 ### Download Binary (Recommended)
 ```bash
 # Download for your platform from releases
-wget https://github.com/jtonl/vs/releases/latest/vs
-chmod +x vs
+wget https://github.com/jtonl/kaiten/releases/latest/kaiten
+chmod +x kaiten
 ```
 
 ### Build from Source
 ```bash
-git clone https://github.com/jtonl/vs.git
-cd vs
-go build vs.go
+git clone https://github.com/jtonl/kaiten.git
+cd kaiten
+go build
 
 # Run tests to verify build
 go test -v
@@ -37,19 +37,19 @@ go test -v
 
 ```bash
 # Start server with default settings (port 32767, current directory)
-./vs
+./kaiten
 
 # Specify video directory
-./vs /path/to/your/movies
+./kaiten /path/to/your/movies
 
 # Custom directory and port
-./vs /path/to/movies 8080
+./kaiten /path/to/movies 8080
 ```
 
 ## 📺 Usage
 
 ### With VLC Media Player
-1. Start the server: `./vs`
+1. Start the server: `./kaiten`
 2. Open VLC → **Media** → **Open Network Stream**
 3. Enter URL: `http://your-server-ip:32767/your-video.mkv`
 4. Enjoy instant seeking and full playback control!
@@ -71,7 +71,7 @@ wget --header="Range: bytes=1000000-2000000" http://localhost:32767/movie.mkv
 
 ## 🏗️ Architecture
 
-Video "vs" Server implements HTTP/1.1 range requests (RFC 7233) for efficient video streaming:
+kaiten implements HTTP/1.1 range requests (RFC 7233) for efficient video streaming:
 
 ```
 Client Request:  GET /video.mkv HTTP/1.1
@@ -90,7 +90,7 @@ This enables:
 
 ## 🆚 vs FFmpeg/Transcoding
 
-| Feature | Video "vs" Server | FFmpeg Streaming |
+| Feature | kaiten | FFmpeg Streaming |
 |---------|-------------------|------------------|
 | CPU Usage | Minimal | High (encoding) |
 | Seeking | Instant | Restart required |
@@ -103,21 +103,23 @@ This enables:
 
 ### Environment Variables
 ```bash
-export VS_PORT=32767
-export VS_DIR=/path/to/videos
-./vs
+export KAITEN_PORT=32767
+export KAITEN_DIR=/path/to/videos
+./kaiten
 ```
+
+The earlier `VS_PORT` and `VS_DIR` names still work when the `KAITEN_` ones are unset.
 
 ### Systemd Service
 ```ini
 [Unit]
-Description=vs
+Description=kaiten
 After=network.target
 
 [Service]
 Type=simple
 User=videoserver
-ExecStart=/usr/local/bin/vs /opt/videos 32767
+ExecStart=/usr/local/bin/kaiten /opt/videos 32767
 Restart=always
 
 [Install]
@@ -190,4 +192,4 @@ MIT License - see [LICENSE](LICENSE.md) file for details.
 
 ---
 
-**Video "vs" Server** - When you need video streaming that just works! 🎥✨
+**kaiten** - When you need video streaming that just works! 🎥✨

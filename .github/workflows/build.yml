@@ -16,19 +16,19 @@ jobs:
         include:
           - goos: linux
             goarch: amd64
-            binary: vs-linux-amd64
+            binary: kaiten-linux-amd64
           - goos: linux
             goarch: arm64
-            binary: vs-linux-arm64
+            binary: kaiten-linux-arm64
           - goos: windows
             goarch: amd64
-            binary: vs-windows-amd64.exe
+            binary: kaiten-windows-amd64.exe
           - goos: darwin
             goarch: amd64
-            binary: vs-darwin-amd64
+            binary: kaiten-darwin-amd64
           - goos: darwin
             goarch: arm64
-            binary: vs-darwin-arm64
+            binary: kaiten-darwin-arm64
     
     steps:
     - uses: actions/checkout@v4
@@ -39,7 +39,7 @@ jobs:
         go-version: '1.21'
     
     - name: Build for ${{ matrix.goos }} ${{ matrix.goarch }}
-      run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -o ${{ matrix.binary }} vs.go
+      run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -o ${{ matrix.binary }} .
     
     - name: Upload ${{ matrix.goos }} ${{ matrix.goarch }} artifact
       uses: actions/upload-artifact@v4
