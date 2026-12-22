@@ -507,3 +507,21 @@ func TestCommandLineOverridesEnv(t *testing.T) {
 		t.Errorf("Expected VS_DIR env to be /env/video/dir, got %s", envDir)
 	}
 }
+
+func TestFirstEnv(t *testing.T) {
+	t.Setenv("KAITEN_PORT", "")
+	t.Setenv("VS_PORT", "")
+	if got := firstEnv("KAITEN_PORT", "VS_PORT"); got != "" {
+		t.Errorf("expected empty value with nothing set, got %q", got)
+	}
+
+	t.Setenv("VS_PORT", "8001")
+	if got := firstEnv("KAITEN_PORT", "VS_PORT"); got != "8001" {
+		t.Errorf("expected legacy VS_PORT to be used, got %q", got)
+	}
+
+	t.Setenv("KAITEN_PORT", "8002")
+	if got := firstEnv("KAITEN_PORT", "VS_PORT"); got != "8002" {
+		t.Errorf("expected KAITEN_PORT to win over VS_PORT, got %q", got)
+	}
+}

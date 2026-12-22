@@ -1,7 +1,7 @@
 # Compiled binaries
-vs
-vs.exe
-vs-*
+kaiten
+kaiten.exe
+kaiten-*
 
 # Test binaries
 *.test
