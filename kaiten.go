@@ -467,11 +467,11 @@ var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
 
 const cardsStyle = paletteStyle + `
         .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; margin: 24px 0; }
-        .card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; color: var(--text); }
-        .card:hover { border-color: var(--accent); text-decoration: none; color: var(--text); }
+        .card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; color: var(--accent); }
+        .card:hover { border-color: var(--accent); text-decoration: none; color: var(--accent-hover); }
         .thumb { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--raised); }
         .card-body { padding: 10px 12px 12px; }
-        .title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+        .title { color: var(--text); font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
         .meta { color: var(--muted); font-size: 14px; margin-top: 2px; }
         @media (max-width: 600px) {
             body { margin: 12px; }
