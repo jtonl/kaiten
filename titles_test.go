@@ -211,7 +211,8 @@ func TestOldStylePassesStillShowFileNames(t *testing.T) {
 		t.Fatalf("old-style list:\n%s", list)
 	}
 	player := do(server, http.MethodGet, "/film.mp4?watch=1&pass="+token, nil).Body.String()
-	if !strings.Contains(player, "<h1>film.mp4</h1>") {
+	if !strings.Contains(player, `<span class="player-title">film.mp4</span>`) {
 		t.Fatalf("old-style player:\n%s", player)
 	}
+	checkPlayerChrome(t, player, "film.mp4")
 }
