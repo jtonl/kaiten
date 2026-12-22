@@ -3,6 +3,9 @@ kaiten
 kaiten.exe
 kaiten-*
 
+# Pass database
+kaiten.db*
+
 # Test binaries
 *.test
 
