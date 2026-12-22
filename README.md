@@ -129,10 +129,12 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 ```
 
 1. Open `/admin`, sign in with the admin password, tick the files the pass should open and create it.
-2. Send the resulting link. It is shown once; only a hash is stored. A pass for a single file links straight to its player page.
-3. The holder sees only those files. Each one plays in the browser at `/<file>?watch=1`; everything else in the library answers 404.
-4. Every file also has a direct link carrying `?pass=...`, which can be pasted into VLC or mpv as it is.
+2. Send the resulting link. It is shown once; only a hash is stored. A pass for several files links to its list, `/<pass>/`; a pass for a single file links straight to its player page, `/<pass>/<video_hash>`.
+3. The holder sees only those files. Each file has a random 12-character `video_hash`, stored with the pass, and no folder or file name appears in any address. Everything else under `/<pass>/` answers a bare 404.
+4. Every file also has a direct link, `/<pass>/<video_hash>/file.<ext>` (`<ext>` is the source file's own extension), which can be pasted into VLC or mpv as it is. Transcodes are served at `/<pass>/<video_hash>/<height>/index.m3u8`.
 5. Revoke a pass from the same page to cut it off early.
+
+Passes made before opaque addresses existed keep working on their original `/<file>?watch=1&pass=...` addresses until they expire. A new pass is refused on those addresses. The request log writes `/<pass>/...` in place of the token. A top-level library entry named with exactly 32 lower-case hex characters is shadowed by the pass routes.
 
 ### Web Player and Transcoding
 Each file plays at `/<file>?watch=1` in an embedded [Video.js](https://videojs.com/) player (Apache-2.0, compiled into the binary). When `ffmpeg` and `ffprobe` are on the `PATH`, its quality menu offers the original file plus 1080p, 720p and 480p, leaving out anything larger than the source.

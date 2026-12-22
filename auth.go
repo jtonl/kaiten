@@ -34,7 +34,9 @@ const (
 type Pass struct {
 	ID         int64
 	Label      string
-	Files      []string // library paths the pass can open
+	Files      []string          // library paths the pass can open
+	Opaque     bool              // addressed as /{pass}/{video_hash}; false for passes from before that existed
+	Hashes     map[string]string // library path to video hash; set when the pass is created
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RevokedAt  *time.Time
@@ -82,6 +84,7 @@ type Grant struct {
 	Token   string
 	Expires time.Time
 	Files   map[string]bool
+	Hashes  map[string]string // video hash to library path; only for an opaque pass
 }
 
 // grantFrom returns the grant the request was authorised with. There is none
@@ -113,14 +116,27 @@ func OpenAuth(dbPath, adminPassword string) (*Auth, error) {
 		created_at   INTEGER NOT NULL,
 		expires_at   INTEGER NOT NULL,
 		revoked_at   INTEGER,
-		last_used_at INTEGER
+		last_used_at INTEGER,
+		opaque       INTEGER NOT NULL DEFAULT 0
 	)`)
 	if err == nil {
 		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS pass_files (
-			pass_id INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
-			path    TEXT    NOT NULL,
+			pass_id    INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+			path       TEXT    NOT NULL,
+			video_hash TEXT,
 			PRIMARY KEY (pass_id, path)
 		)`)
+	}
+	// A database made before opaque addresses has neither column: its passes
+	// become old-style and its files have no hash.
+	if err == nil {
+		err = addColumn(db, "passes", "opaque", "INTEGER NOT NULL DEFAULT 0")
+	}
+	if err == nil {
+		err = addColumn(db, "pass_files", "video_hash", "TEXT")
+	}
+	if err == nil {
+		_, err = db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS pass_files_video_hash ON pass_files (pass_id, video_hash)`)
 	}
 	if err != nil {
 		db.Close()
@@ -137,6 +153,33 @@ func OpenAuth(dbPath, adminPassword string) (*Auth, error) {
 
 func (a *Auth) Close() error { return a.db.Close() }
 
+// addColumn adds a column to a table that lacks it.
+func addColumn(db *sql.DB, table, column, definition string) error {
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	_, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition)
+	return err
+}
+
+const videoHashAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+
+// randomVideoHash returns 12 random characters from [A-Za-z0-9_-].
+func randomVideoHash() (string, error) {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	for i := range b {
+		b[i] = videoHashAlphabet[b[i]&63]
+	}
+	return string(b), nil
+}
+
 func randomToken() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -150,8 +193,9 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreatePass mints a pass for the given library paths, valid for passTTL from
-// now, and returns its token.
+// CreatePass mints a new-style pass for the given library paths, valid for
+// passTTL from now, and returns its token. Each file gets a random video hash,
+// returned in the pass's Hashes.
 func (a *Auth) CreatePass(label string, files []string) (string, Pass, error) {
 	if len(files) == 0 {
 		return "", Pass{}, errors.New("a pass needs at least one file")
@@ -161,7 +205,8 @@ func (a *Auth) CreatePass(label string, files []string) (string, Pass, error) {
 		return "", Pass{}, err
 	}
 	now := a.now()
-	p := Pass{Label: label, Files: files, CreatedAt: now, ExpiresAt: now.Add(passTTL)}
+	p := Pass{Label: label, Files: files, Opaque: true, Hashes: make(map[string]string), CreatedAt: now, ExpiresAt: now.Add(passTTL)}
+	used := make(map[string]bool)
 
 	tx, err := a.db.Begin()
 	if err != nil {
@@ -173,44 +218,75 @@ func (a *Auth) CreatePass(label string, files []string) (string, Pass, error) {
 	if _, err := tx.Exec(`DELETE FROM passes WHERE expires_at < ?`, now.Add(-passRetention).Unix()); err != nil {
 		return "", Pass{}, err
 	}
-	res, err := tx.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+	res, err := tx.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at, opaque) VALUES (?, ?, ?, ?, 1)`,
 		hashToken(token), label, p.CreatedAt.Unix(), p.ExpiresAt.Unix())
 	if err != nil {
 		return "", Pass{}, err
 	}
 	p.ID, _ = res.LastInsertId()
 	for _, f := range files {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO pass_files (pass_id, path) VALUES (?, ?)`, p.ID, f); err != nil {
+		if _, dup := p.Hashes[f]; dup {
+			continue
+		}
+		hash, err := randomVideoHash()
+		for err == nil && used[hash] {
+			hash, err = randomVideoHash()
+		}
+		if err != nil {
+			return "", Pass{}, err
+		}
+		used[hash] = true
+		p.Hashes[f] = hash
+		if _, err := tx.Exec(`INSERT INTO pass_files (pass_id, path, video_hash) VALUES (?, ?, ?)`, p.ID, f, hash); err != nil {
 			return "", Pass{}, err
 		}
 	}
 	return token, p, tx.Commit()
 }
 
-// CheckPass returns what the pass for token grants, if it is currently usable.
+// CheckPass returns what the pass for token grants, if it is currently usable,
+// whichever way it is addressed.
 func (a *Auth) CheckPass(token string) (Grant, bool) {
+	return a.lookupPass(token, nil)
+}
+
+// checkPass is CheckPass for a pass of one style only: the new-style routes
+// accept only opaque passes and the old-style ones only the others.
+func (a *Auth) checkPass(token string, opaque bool) (Grant, bool) {
+	return a.lookupPass(token, &opaque)
+}
+
+func (a *Auth) lookupPass(token string, opaque *bool) (Grant, bool) {
 	if token == "" {
 		return Grant{}, false
 	}
 	now := a.now().Unix()
 	var id, expires int64
-	err := a.db.QueryRow(`SELECT id, expires_at FROM passes WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
-		hashToken(token), now).Scan(&id, &expires)
-	if err != nil {
+	var isOpaque bool
+	err := a.db.QueryRow(`SELECT id, expires_at, opaque FROM passes WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
+		hashToken(token), now).Scan(&id, &expires, &isOpaque)
+	if err != nil || (opaque != nil && isOpaque != *opaque) {
 		return Grant{}, false
 	}
 	g := Grant{Token: token, Expires: time.Unix(expires, 0), Files: make(map[string]bool)}
-	rows, err := a.db.Query(`SELECT path FROM pass_files WHERE pass_id = ?`, id)
+	if isOpaque {
+		g.Hashes = make(map[string]string)
+	}
+	rows, err := a.db.Query(`SELECT path, video_hash FROM pass_files WHERE pass_id = ?`, id)
 	if err != nil {
 		return Grant{}, false
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var f string
-		if err := rows.Scan(&f); err != nil {
+		var hash sql.NullString
+		if err := rows.Scan(&f, &hash); err != nil {
 			return Grant{}, false
 		}
 		g.Files[f] = true
+		if isOpaque && hash.Valid {
+			g.Hashes[hash.String] = f
+		}
 	}
 	// A seeking player sends many requests; record use at most once a minute.
 	a.db.Exec(`UPDATE passes SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)`, now, id, now-60)
@@ -225,7 +301,7 @@ func (a *Auth) RevokePass(id int64) error {
 
 // ListPasses returns passes newest first.
 func (a *Auth) ListPasses() ([]Pass, error) {
-	rows, err := a.db.Query(`SELECT id, label, created_at, expires_at, revoked_at, last_used_at FROM passes ORDER BY created_at DESC, id DESC`)
+	rows, err := a.db.Query(`SELECT id, label, created_at, expires_at, revoked_at, last_used_at, opaque FROM passes ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +312,7 @@ func (a *Auth) ListPasses() ([]Pass, error) {
 		var p Pass
 		var created, expires int64
 		var revoked, used sql.NullInt64
-		if err := rows.Scan(&p.ID, &p.Label, &created, &expires, &revoked, &used); err != nil {
+		if err := rows.Scan(&p.ID, &p.Label, &created, &expires, &revoked, &used, &p.Opaque); err != nil {
 			return nil, err
 		}
 		p.CreatedAt, p.ExpiresAt = time.Unix(created, 0), time.Unix(expires, 0)
@@ -317,7 +393,8 @@ func (a *Auth) Require(next http.HandlerFunc) http.HandlerFunc {
 				token = c.Value
 			}
 		}
-		if g, ok := a.CheckPass(token); ok {
+		// New-style passes are refused here: they are only valid on their own addresses.
+		if g, ok := a.checkPass(token, false); ok {
 			// The listing is open to any pass and shows only its files.
 			// Anything else has to be one of them; the rest do not exist
 			// as far as this pass is concerned.
@@ -507,7 +584,7 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 		return
 	}
 
-	token, _, err := a.CreatePass(label, files)
+	token, pass, err := a.CreatePass(label, files)
 	if err != nil {
 		http.Error(w, "Error creating pass", http.StatusInternalServerError)
 		return
@@ -520,13 +597,13 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 		base = a.publicURL.String()
 	}
 	// A single-file pass opens straight in the player.
-	target := "/?"
+	link := base + "/" + token + "/"
 	if len(files) == 1 {
-		target = libraryURL(files[0]) + "?watch=1&"
+		link += pass.Hashes[files[0]]
 	}
 	// Rendered directly rather than after a redirect: this response is the
 	// only place the token ever appears.
-	a.renderAdmin(w, s, base+target+passParam+"="+token, "")
+	a.renderAdmin(w, s, link, "")
 }
 
 func (a *Auth) handleRevoke(w http.ResponseWriter, r *http.Request, _ adminSession) {

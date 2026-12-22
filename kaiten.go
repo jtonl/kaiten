@@ -76,7 +76,7 @@ func (s *VideoServer) Handler() http.Handler {
 	s.auth.publicURL = s.publicURL
 	mux.HandleFunc("/", s.loggingMiddleware(s.auth.Require(s.handleRequest)))
 	s.auth.Routes(mux, s.loggingMiddleware)
-	return s.redirectToPublicURL(mux)
+	return s.redirectToPublicURL(s.opaqueRoutes(mux))
 }
 
 // redirectToPublicURL sends requests that arrived at any other address, such
@@ -167,7 +167,7 @@ func (s *VideoServer) loggingMiddleware(next http.HandlerFunc) http.HandlerFunc 
 		log.Printf("[%s] %s %s - %d - %d bytes - %v",
 			start.Format(time.RFC3339),
 			r.Method,
-			r.URL.Path,
+			maskPassPath(r.URL.Path),
 			lrw.statusCode,
 			lrw.bytesWritten,
 			duration,
@@ -235,7 +235,11 @@ func (s *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get file info
+	s.serveFile(w, r, fullPath, fileInfo)
+}
+
+// serveFile streams the file at fullPath, honouring a Range header.
+func (s *VideoServer) serveFile(w http.ResponseWriter, r *http.Request, fullPath string, fileInfo os.FileInfo) {
 	fileSize := fileInfo.Size()
 	mimeType := mime.TypeByExtension(filepath.Ext(fullPath))
 	if mimeType == "" {
@@ -449,9 +453,9 @@ var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
     <ul class="file-list">
         {{range .Files}}
         <li>
-            <a href="{{.URL}}?watch=1" class="video-file">{{.Name}}</a>
+            <a href="{{.Watch}}" class="video-file">{{.Title}}</a>
             <span class="file-size"> ({{printf "%.2f" .SizeMB}} MB)</span>
-            <a href="{{.URL}}{{if $.Pass}}?pass={{$.Pass}}{{end}}" class="direct">Direct link</a>
+            <a href="{{.Direct}}" class="direct">Direct link</a>
         </li>
         {{end}}
     </ul>
@@ -460,6 +464,14 @@ var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
     </p>
 </body>
 </html>`))
+
+// listEntry is one row of a list page: what to show and where its links go.
+type listEntry struct {
+	Title  string
+	Watch  string // the player page
+	Direct string // the file itself, for an external player
+	SizeMB float64
+}
 
 func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html")
@@ -475,10 +487,16 @@ func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 		files = allowed
 	}
 
-	listTmpl.Execute(w, struct {
-		Files []FileInfo
-		Pass  string
-	}{files, passTokenFrom(r.Context())})
+	entries := make([]listEntry, 0, len(files))
+	for _, f := range files {
+		entries = append(entries, listEntry{
+			Title:  f.Name,
+			Watch:  f.URL + "?watch=1",
+			Direct: withPass(r, f.URL),
+			SizeMB: f.SizeMB,
+		})
+	}
+	listTmpl.Execute(w, struct{ Files []listEntry }{entries})
 }
 
 // resolve maps a library path to the file on disk, if it is a video there.
@@ -509,11 +527,20 @@ func withPass(r *http.Request, u string) string {
 // serveHLS answers ?hls=<height> with a rendition's playlist and
 // ?hls=<height>&seg=<n> with one of its segments.
 func (s *VideoServer) serveHLS(w http.ResponseWriter, r *http.Request, fullPath string) {
+	height, _ := strconv.Atoi(r.URL.Query().Get("hls"))
+	base := libraryURL(libraryPath(r.URL.Path)) + "?hls=" + strconv.Itoa(height)
+	s.serveRendition(w, r, fullPath, height, r.URL.Query().Get("seg"), r.URL.Query().Has("seg"), func(i int) string {
+		return withPass(r, base+"&seg="+strconv.Itoa(i))
+	})
+}
+
+// serveRendition answers with the playlist of the rendition at height, or with
+// segment seg of it when wantSeg is set. segURL names a segment in the playlist.
+func (s *VideoServer) serveRendition(w http.ResponseWriter, r *http.Request, fullPath string, height int, seg string, wantSeg bool, segURL func(i int) string) {
 	if s.transcoder == nil {
 		http.Error(w, "Transcoding is not available", http.StatusNotFound)
 		return
 	}
-	height, _ := strconv.Atoi(r.URL.Query().Get("hls"))
 	q, ok := qualityByHeight(height)
 	info, err := s.transcoder.Probe(fullPath)
 	if err != nil {
@@ -524,23 +551,20 @@ func (s *VideoServer) serveHLS(w http.ResponseWriter, r *http.Request, fullPath 
 		http.Error(w, "Quality not available", http.StatusNotFound)
 		return
 	}
-	base := libraryURL(libraryPath(r.URL.Path)) + "?hls=" + strconv.Itoa(q.Height)
 
-	if !r.URL.Query().Has("seg") {
+	if !wantSeg {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-store")
-		io.WriteString(w, Playlist(info, func(i int) string {
-			return withPass(r, base+"&seg="+strconv.Itoa(i))
-		}))
+		io.WriteString(w, Playlist(info, segURL))
 		return
 	}
 
-	i, err := strconv.Atoi(r.URL.Query().Get("seg"))
+	i, err := strconv.Atoi(seg)
 	if err != nil {
 		http.Error(w, "Invalid segment", http.StatusBadRequest)
 		return
 	}
-	seg, err := s.transcoder.Segment(r.Context(), fullPath, info, q, i)
+	segFile, err := s.transcoder.Segment(r.Context(), fullPath, info, q, i)
 	switch {
 	case err == nil:
 	case errors.Is(err, errNoSegment):
@@ -558,7 +582,7 @@ func (s *VideoServer) serveHLS(w http.ResponseWriter, r *http.Request, fullPath 
 		return
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
-	http.ServeFile(w, r, seg)
+	http.ServeFile(w, r, segFile)
 }
 
 // playerSource is one entry of the player's quality menu.
@@ -630,7 +654,7 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
     </style>
 </head>
 <body>
-    <p><a href="/">All videos</a></p>
+    <p><a href="{{.Back}}">All videos</a></p>
     <h1>{{.Title}}</h1>
     <div class="player-box">
         <video id="player" class="video-js vjs-big-play-centered" controls playsinline preload="metadata"></video>
@@ -789,14 +813,22 @@ func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request, fullPa
 
 	// The pass rides in the URLs as well as the cookie so the direct link
 	// shown on the page works when pasted into an external player.
-	sources := []playerSource{{Label: "Original", Src: withPass(r, file), Type: originalType(name)}}
+	s.renderPlayer(w, fullPath, name, "/", withPass(r, file), func(height int) string {
+		return withPass(r, file+"?hls="+strconv.Itoa(height))
+	})
+}
+
+// renderPlayer writes the player page for the file at fullPath. original is the
+// address of the untouched file and rendition the address of a playlist.
+func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, back, original string, rendition func(height int) string) {
+	sources := []playerSource{{Label: "Original", Src: original, Type: originalType(name)}}
 	def := 0
 	if s.transcoder != nil {
 		if info, err := s.transcoder.Probe(fullPath); err == nil {
 			for _, q := range info.Qualities() {
 				sources = append(sources, playerSource{
 					Label: q.Label(),
-					Src:   withPass(r, file+"?hls="+strconv.Itoa(q.Height)),
+					Src:   rendition(q.Height),
 					Type:  "application/x-mpegURL",
 				})
 			}
@@ -809,9 +841,10 @@ func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request, fullPa
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	playerTmpl.Execute(w, struct {
 		Title   string
+		Back    string
 		Sources []playerSource
 		Default int
-	}{path.Base(name), sources, def})
+	}{path.Base(name), back, sources, def})
 }
 
 type FileInfo struct {
