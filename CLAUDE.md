@@ -141,7 +141,7 @@ export KAITEN_PUBLIC_URL=https://kaiten.example.com
 
 - Directory traversal protection implemented via `filepath.Abs()` prefix checking
 - Read-only server - no file upload or modification capabilities
-- Access control lives in auth.go: every route except /health needs a pass or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo); each pass is scoped to the library paths in `pass_files`. New passes are opaque (`passes.opaque = 1`): addressed as `/<pass>/` (list), `/<pass>/<video_hash>` (player), `/<pass>/<video_hash>/file.<ext>` and `/<pass>/<video_hash>/<height>/index.m3u8` / `<n>.ts`, handled in opaque.go ahead of the mux; the request log masks the token. Passes made before that are old-style (`?pass=` or cookie, `/<file>?watch=1` for the player) and are not accepted on new addresses, nor new passes on old ones
+- Access control lives in auth.go: every route except /health needs a pass or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo); each pass is scoped to the library paths in `pass_files`. New passes are opaque (`passes.opaque = 1`): addressed as `/<pass>/` (list), `/<pass>/<video_hash>` (player), `/<pass>/<video_hash>/file.<ext>` and `/<pass>/<video_hash>/<height>/index.m3u8` / `<n>.ts`, handled in opaque.go ahead of the mux; the request log masks the token. Viewers of a new-style pass see titles instead of file names (titles.go): `SuggestTitle` parses the file name with rls (title, year, season, episode, episode title only; a leading `www.name.tld -` is stripped first; fallback is the file name without extension); the `titles` table, keyed by library path, holds only titles the admin typed, written from the `title:<library path>` fields on pass creation (empty, spaces or equal to the suggestion clears; at most 200 characters; an absent field leaves the row alone). Admin pages and old-style passes still show real paths. Passes made before that are old-style (`?pass=` or cookie, `/<file>?watch=1` for the player) and are not accepted on new addresses, nor new passes on old ones
 
 ## Code Quality Assessment
 
@@ -151,7 +151,7 @@ export KAITEN_PUBLIC_URL=https://kaiten.example.com
 - RFC 7233 compliant HTTP Range Request implementation for video seeking
 - Memory-efficient 1MB chunked streaming prevents memory exhaustion
 - Robust directory traversal protection using `filepath.Abs()` prefix checking
-- One external dependency: modernc.org/sqlite (pure Go), for the pass database
+- Two direct dependencies: modernc.org/sqlite (pure Go), for the pass database, and github.com/moistari/rls (MIT), the release-name parser behind titles
 
 ### Priority Improvements (from CODE_REVIEW.md)
 1. **Add graceful shutdown** - Handle SIGINT/SIGTERM for clean shutdown

@@ -813,14 +813,15 @@ func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request, fullPa
 
 	// The pass rides in the URLs as well as the cookie so the direct link
 	// shown on the page works when pasted into an external player.
-	s.renderPlayer(w, fullPath, name, "/", withPass(r, file), func(height int) string {
+	s.renderPlayer(w, fullPath, name, path.Base(name), "/", withPass(r, file), func(height int) string {
 		return withPass(r, file+"?hls="+strconv.Itoa(height))
 	})
 }
 
-// renderPlayer writes the player page for the file at fullPath. original is the
+// renderPlayer writes the player page for the file at fullPath, headed by
+// title. original is the
 // address of the untouched file and rendition the address of a playlist.
-func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, back, original string, rendition func(height int) string) {
+func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, title, back, original string, rendition func(height int) string) {
 	sources := []playerSource{{Label: "Original", Src: original, Type: originalType(name)}}
 	def := 0
 	if s.transcoder != nil {
@@ -844,7 +845,7 @@ func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, back, 
 		Back    string
 		Sources []playerSource
 		Default int
-	}{path.Base(name), back, sources, def})
+	}{title, back, sources, def})
 }
 
 type FileInfo struct {
