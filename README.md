@@ -157,6 +157,7 @@ Each file plays at `/<file>?watch=1` in an embedded [Video.js](https://videojs.c
 - **Original** streams the file untouched. Browsers play MP4 (H.264/AAC) and WebM, some play MKV, and none play AVI, WMV, FLV, HEVC or AC3/DTS audio. The player starts on a transcode for files a browser is unlikely to play and switches to one if the original fails.
 - **Transcoded qualities** are H.264/AAC HLS made by ffmpeg while you watch. Seeking restarts ffmpeg at the new position; ffmpeg stops a minute after the last request. HDR sources are tone-mapped when ffmpeg has the `zscale` filter.
 - **Prepared copies**: on `/admin`, tick files and press "Prepare 1080p" or "Prepare 720p" to transcode them in full ahead of time. Prepared copies are kept until deleted there; segments made while watching are removed after 24 hours.
+- **Live admin page**: the passes table and the prepared-copies table update in place, without a reload: every 2 seconds while a prepare job is queued or running (progress climbs to "ready"), every 15 seconds otherwise, and not at all while the tab is hidden. Last-used times change as passes are used. The page polls `GET /admin/status.json`, which answers only a signed-in admin. Creating a pass, preparing, revoking and deleting remain ordinary form submissions.
 
 ```bash
 export KAITEN_CACHE_DIR=/path/to/kaiten-cache   # optional, defaults to ./kaiten-cache
