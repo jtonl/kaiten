@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -116,6 +118,8 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 			return
 		}
 		s.serveFile(w, r, fullPath, fi)
+	case len(parts) == 2 && parts[1] == "thumb.jpg":
+		s.serveThumbnail(w, r, fullPath)
 	case len(parts) == 3 && heightPattern.MatchString(parts[1]):
 		height, _ := strconv.Atoi(parts[1])
 		if parts[2] == "index.m3u8" {
@@ -138,8 +142,41 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 // fileExt is the extension of a library path, as it appears in .../file.<ext>.
 func fileExt(name string) string { return filepath.Ext(name) }
 
-// listOpaque renders the list of a new-style pass: titles only, and
-// addresses made of the pass and each file's hash.
+// serveThumbnail answers /{pass}/{hash}/thumb.jpg, making the thumbnail first
+// if it is not there yet.
+func (s *VideoServer) serveThumbnail(w http.ResponseWriter, r *http.Request, fullPath string) {
+	if s.transcoder == nil {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := s.transcoder.Thumbnail(r.Context(), fullPath)
+	if err != nil {
+		if errors.Is(err, errSlow) {
+			http.Error(w, "Thumbnail is not ready", http.StatusServiceUnavailable)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, "thumb.jpg", fi.ModTime(), f)
+}
+
+// listOpaque renders the list of a new-style pass as cards: a thumbnail, the
+// title, and the duration and size. Addresses are made of the pass and each
+// file's hash.
 func (s *VideoServer) listOpaque(w http.ResponseWriter, g Grant, base string) {
 	type item struct{ hash, name string }
 	var items []item
@@ -148,23 +185,31 @@ func (s *VideoServer) listOpaque(w http.ResponseWriter, g Grant, base string) {
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].name < items[j].name })
 
-	entries := make([]listEntry, 0, len(items))
+	entries := make([]cardEntry, 0, len(items))
 	for _, it := range items {
 		full, ok := s.resolve(it.name)
 		if !ok {
 			continue
 		}
-		var size float64
-		if fi, err := os.Stat(full); err == nil {
-			size = float64(fi.Size()) / 1024.0 / 1024.0
+		var meta []string
+		if s.transcoder != nil {
+			if info, err := s.transcoder.Probe(full); err == nil && info.Duration > 0 {
+				meta = append(meta, formatDuration(info.Duration))
+			}
 		}
-		entries = append(entries, listEntry{
-			Title:  s.auth.TitleFor(it.name),
-			Watch:  base + "/" + it.hash,
-			Direct: base + "/" + it.hash + "/file" + fileExt(it.name),
-			SizeMB: size,
-		})
+		if fi, err := os.Stat(full); err == nil {
+			meta = append(meta, fmt.Sprintf("%.1f MB", float64(fi.Size())/1024.0/1024.0))
+		}
+		card := cardEntry{
+			Title: s.auth.TitleFor(it.name),
+			Watch: base + "/" + it.hash,
+			Meta:  strings.Join(meta, " \u00b7 "),
+		}
+		if s.transcoder != nil {
+			card.Thumb = base + "/" + it.hash + "/thumb.jpg"
+		}
+		entries = append(entries, card)
 	}
-	w.Header().Set("Content-Type", "text/html")
-	listTmpl.Execute(w, struct{ Files []listEntry }{entries})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	cardsTmpl.Execute(w, struct{ Cards []cardEntry }{entries})
 }

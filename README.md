@@ -134,6 +134,12 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 4. Every file also has a direct link, `/<pass>/<video_hash>/file.<ext>` (`<ext>` is the source file's own extension), which can be pasted into VLC or mpv as it is. Transcodes are served at `/<pass>/<video_hash>/<height>/index.m3u8`.
 5. Revoke a pass from the same page to cut it off early.
 
+#### List with thumbnails
+
+A new-style pass's list is a grid of cards, one per video: a thumbnail, the title, and the duration and size (`0:30 · 22.6 MB`). It is one column on a phone. A card opens the player; the direct link for VLC or mpv is on the player page.
+
+A thumbnail is one 480-pixel-wide JPEG frame that ffmpeg takes about 10% into the file (HDR sources are tone-mapped like transcodes). Thumbnails are made in the background, a couple at a time, when a pass is created; one that is missing when the list is opened is made on request. They are kept in the `thumbs/` directory inside `KAITEN_CACHE_DIR`, keyed by the file's path, size and modification time, and are not removed by the 24-hour sweep of transcoded segments. Without ffmpeg, cards show a plain placeholder box and `/<pass>/<video_hash>/thumb.jpg` answers 404. Old-style passes and the admin library keep their plain lists.
+
 #### Titles
 
 Holders of a new-style pass see a title for each file, never its file name, extension, folder or release tags, on the list, the player heading and the browser tab. The suggestion comes from the built-in `rls` parser, using only the title, year, season, episode and episode title: `Tenet (2020)`, `The Bear · S02E07 · Forks`, `Sousou no Frieren · E12`. A leading `www.name.tld -` is dropped first, and a name the parser cannot read falls back to the file name without its extension.

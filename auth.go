@@ -626,6 +626,16 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 	if a.publicURL != nil {
 		base = a.publicURL.String()
 	}
+	// Thumbnails are made in the background; the response does not wait for them.
+	if a.transcoder != nil && a.resolve != nil {
+		var srcs []string
+		for _, f := range files {
+			if src, ok := a.resolve(f); ok {
+				srcs = append(srcs, src)
+			}
+		}
+		a.transcoder.PrepareThumbnails(srcs)
+	}
 	// A single-file pass opens straight in the player.
 	link := base + "/" + token + "/"
 	if len(files) == 1 {

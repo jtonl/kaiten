@@ -465,6 +465,53 @@ var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
 </body>
 </html>`))
 
+const cardsStyle = paletteStyle + `
+        .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; margin: 24px 0; }
+        .card { display: block; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; color: var(--accent); }
+        .card:hover { border-color: var(--accent); text-decoration: none; color: var(--accent-hover); }
+        .thumb { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--raised); }
+        .card-body { padding: 10px 12px 12px; }
+        .title { color: var(--text); font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+        .meta { color: var(--muted); font-size: 14px; margin-top: 2px; }
+        @media (max-width: 600px) {
+            body { margin: 12px; }
+            h1 { font-size: 20px; overflow-wrap: anywhere; }
+            .cards { grid-template-columns: 1fr; gap: 14px; }
+        }`
+
+var cardsTmpl = template.Must(template.New("cards").Parse(`<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>kaiten</title>
+    <meta name="color-scheme" content="dark">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>` + cardsStyle + `</style>
+</head>
+<body>
+    <h1>Available Videos</h1>
+    <div class="cards">
+        {{range .Cards}}
+        <a class="card" href="{{.Watch}}">
+            {{if .Thumb}}<img class="thumb" src="{{.Thumb}}" loading="lazy" alt="">{{else}}<div class="thumb"></div>{{end}}
+            <div class="card-body">
+                <div class="title">{{.Title}}</div>
+                <div class="meta">{{.Meta}}</div>
+            </div>
+        </a>
+        {{end}}
+    </div>
+</body>
+</html>`))
+
+// cardEntry is one card of a new-style pass's list.
+type cardEntry struct {
+	Title string
+	Watch string // the player page
+	Thumb string // the thumbnail's address; empty when there is no ffmpeg
+	Meta  string // duration and size
+}
+
 // listEntry is one row of a list page: what to show and where its links go.
 type listEntry struct {
 	Title  string
