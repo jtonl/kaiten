@@ -5,10 +5,13 @@ on:
     branches: [ master ]
     paths:
       - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/**'
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, krieg]
     
     strategy:
       fail-fast: false
