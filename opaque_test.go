@@ -133,7 +133,8 @@ func TestOpaqueRoutes(t *testing.T) {
 	}
 	for _, f := range []string{"film.mp4", "shows/ep 1.mkv"} {
 		h := hashes[f]
-		if !strings.Contains(body, `href="`+P+"/"+h+`"`) || !strings.Contains(body, `href="`+P+"/"+h+"/file"+filepath.Ext(f)+`"`) {
+		// The direct link moved from the list to the player page, so that a card is one link.
+		if !strings.Contains(body, `href="`+P+"/"+h+`"`) || strings.Contains(body, "/file"+filepath.Ext(f)) {
 			t.Errorf("list should link %s by hash:\n%s", f, body)
 		}
 	}

@@ -182,12 +182,14 @@ type Transcoder struct {
 	cacheTTL    time.Duration
 	tonemap     bool
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	probes   map[string]MediaInfo
-	jobs     []*PrepareJob
-	wake     chan struct{}
-	stop     chan struct{}
+	mu        sync.Mutex
+	sessions  map[string]*session
+	probes    map[string]MediaInfo
+	jobs      []*PrepareJob
+	thumbJobs map[string]*thumbJob
+	thumbSem  chan struct{}
+	wake      chan struct{}
+	stop      chan struct{}
 }
 
 // NewTranscoder returns an error when ffmpeg or ffprobe is not installed.
@@ -216,6 +218,8 @@ func NewTranscoder(cacheDir string, maxSessions int) (*Transcoder, error) {
 		cacheTTL:    24 * time.Hour,
 		sessions:    make(map[string]*session),
 		probes:      make(map[string]MediaInfo),
+		thumbJobs:   make(map[string]*thumbJob),
+		thumbSem:    make(chan struct{}, thumbParallel),
 		wake:        make(chan struct{}, 1),
 		stop:        make(chan struct{}),
 	}
@@ -306,12 +310,15 @@ func (t *Transcoder) dirFor(src string, q Quality) (string, error) {
 	return filepath.Join(t.cacheDir, sourceKey(src, fi), q.Label()), nil
 }
 
+// tonemapFilter turns an HDR picture into SDR; it is appended to a scale filter.
+const tonemapFilter = ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+
 // ffmpegArgs builds the command that writes segments from startSeg onward.
 func (t *Transcoder) ffmpegArgs(src, dir string, info MediaInfo, q Quality, startSeg int) []string {
 	offset := strconv.Itoa(startSeg * segmentSeconds)
 	filter := fmt.Sprintf("scale=-2:%d", q.Height)
 	if info.HDR && t.tonemap {
-		filter += ",zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+		filter += tonemapFilter
 	}
 	filter += ",format=yuv420p"
 
@@ -598,6 +605,9 @@ func (t *Transcoder) ListPrepared() []Prepared {
 	var out []Prepared
 	markers, _ := filepath.Glob(filepath.Join(t.cacheDir, "*", "*", completeMarker))
 	for _, m := range markers {
+		if filepath.Base(filepath.Dir(filepath.Dir(m))) == thumbDirName {
+			continue
+		}
 		data, err := os.ReadFile(m)
 		if err != nil {
 			continue
@@ -669,6 +679,9 @@ func (t *Transcoder) housekeeping() {
 func (t *Transcoder) sweep() {
 	dirs, _ := filepath.Glob(filepath.Join(t.cacheDir, "*", "*"))
 	for _, dir := range dirs {
+		if filepath.Base(filepath.Dir(dir)) == thumbDirName {
+			continue
+		}
 		fi, err := os.Stat(dir)
 		if err != nil || !fi.IsDir() || fileExists(filepath.Join(dir, completeMarker)) {
 			continue
