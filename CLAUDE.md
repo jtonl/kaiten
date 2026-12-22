@@ -131,7 +131,7 @@ export KAITEN_DB=/path/to/kaiten.db
 
 - Directory traversal protection implemented via `filepath.Abs()` prefix checking
 - Read-only server - no file upload or modification capabilities
-- Access control lives in auth.go: every route except /health needs a pass (`?pass=` or cookie) or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo)
+- Access control lives in auth.go: every route except /health needs a pass (`?pass=` or cookie) or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo); each pass is scoped to the library paths in `pass_files`, and `/<file>?watch=1` serves the HTML5 player page
 
 ## Code Quality Assessment
 

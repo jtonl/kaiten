@@ -111,7 +111,7 @@ export KAITEN_DIR=/path/to/videos
 The earlier `VS_PORT` and `VS_DIR` names still work when the `KAITEN_` ones are unset.
 
 ### Access Passes
-The library is only served to requests that carry a pass. A pass works for 24 hours from the moment it is created.
+The library is only served to requests that carry a pass. A pass opens the files chosen for it and works for 24 hours from the moment it is created.
 
 ```bash
 export KAITEN_ADMIN_PASSWORD='choose-a-long-password'
@@ -119,10 +119,13 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 ./kaiten /path/to/videos
 ```
 
-1. Open `/admin`, sign in with the admin password and create a pass.
-2. Send the resulting link (`https://your-host/?pass=...`). It is shown once; only a hash is stored.
-3. Browsers keep the pass in a cookie. Links in the listing carry `?pass=...` so they can be pasted into VLC or mpv as they are.
-4. Revoke a pass from the same page to cut it off early.
+1. Open `/admin`, sign in with the admin password, tick the files the pass should open and create it.
+2. Send the resulting link. It is shown once; only a hash is stored. A pass for a single file links straight to its player page.
+3. The holder sees only those files. Each one plays in the browser at `/<file>?watch=1`; everything else in the library answers 404.
+4. Every file also has a direct link carrying `?pass=...`, which can be pasted into VLC or mpv as it is.
+5. Revoke a pass from the same page to cut it off early.
+
+The web player is the browser's own `<video>` element and kaiten does not transcode, so it plays what the browser can decode: typically MP4 (H.264/AAC) and WebM everywhere, MKV in some browsers, and not AVI, WMV, FLV, HEVC or AC3/DTS audio. The player page says so when a file will not play and offers the direct link instead.
 
 kaiten refuses to start without `KAITEN_ADMIN_PASSWORD`. Set `KAITEN_NO_AUTH=1` to serve openly on a trusted network. `/health` is always open.
 

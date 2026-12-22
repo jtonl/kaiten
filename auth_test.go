@@ -19,8 +19,17 @@ const testAdminPassword = "correct horse"
 func newAuthServer(t *testing.T) (*VideoServer, *time.Time) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "film.mp4"), []byte("0123456789"), 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "shows"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"film.mp4":       "0123456789",
+		"other.mp4":      "abcdefghij",
+		"shows/ep 1.mkv": "episode-one",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	auth, err := OpenAuth(filepath.Join(t.TempDir(), "kaiten.db"), testAdminPassword)
 	if err != nil {
@@ -34,6 +43,7 @@ func newAuthServer(t *testing.T) (*VideoServer, *time.Time) {
 
 	server := NewVideoServer("0", dir)
 	server.auth = auth
+	auth.library = server.videoFiles
 	return server, &now
 }
 
@@ -85,7 +95,7 @@ func TestPassLifecycle(t *testing.T) {
 	server, now := newAuthServer(t)
 	auth := server.auth
 
-	token, pass, err := auth.CreatePass("guest")
+	token, pass, err := auth.CreatePass("guest", []string{"film.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +126,7 @@ func TestPassRevoke(t *testing.T) {
 	server, now := newAuthServer(t)
 	auth := server.auth
 
-	token, pass, err := auth.CreatePass("")
+	token, pass, err := auth.CreatePass("", []string{"film.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +147,7 @@ func TestPassRevoke(t *testing.T) {
 
 func TestPassTokenIsNotStored(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, err := server.auth.CreatePass("")
+	token, _, err := server.auth.CreatePass("", []string{"film.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +180,7 @@ func TestLibraryRequiresPass(t *testing.T) {
 
 func TestPassInURLServesPlayersAndBrowsers(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, err := server.auth.CreatePass("")
+	token, _, err := server.auth.CreatePass("", []string{"film.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +200,10 @@ func TestPassInURLServesPlayersAndBrowsers(t *testing.T) {
 		t.Fatalf("listing with pass: expected 200, got %d", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), `href="/film.mp4?pass=`+token+`"`) {
-		t.Error("listing links should carry the pass so they can be pasted into a player")
+		t.Error("direct links should carry the pass so they can be pasted into a player")
+	}
+	if !strings.Contains(rec.Body.String(), `href="/film.mp4?watch=1"`) {
+		t.Error("listing should link each file to the web player")
 	}
 	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Error("expected Referrer-Policy: no-referrer on pass-protected responses")
@@ -206,7 +219,7 @@ func TestPassInURLServesPlayersAndBrowsers(t *testing.T) {
 
 func TestPassCookieSecureBehindHTTPSProxy(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, _ := server.auth.CreatePass("")
+	token, _, _ := server.auth.CreatePass("", []string{"film.mp4"})
 
 	req := httptest.NewRequest(http.MethodGet, "/?pass="+token, nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -241,7 +254,7 @@ func TestAdminMintsAndRevokesPass(t *testing.T) {
 	server, _ := newAuthServer(t)
 	session, csrf := adminLogin(t, server)
 
-	rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "label": {"<b>guest</b>"}}, session)
+	rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "label": {"<b>guest</b>"}, "file": {"film.mp4", "other.mp4"}}, session)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create pass: expected 200, got %d", rec.Code)
 	}
@@ -280,9 +293,9 @@ func TestAdminActionsNeedSessionAndCSRF(t *testing.T) {
 	session, csrf := adminLogin(t, server)
 
 	// No session: nothing is created, whatever the form says.
-	do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}})
+	do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "file": {"film.mp4"}})
 	// Session but a forged form.
-	if rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {"forged"}}, session); rec.Code != http.StatusForbidden {
+	if rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {"forged"}, "file": {"film.mp4"}}, session); rec.Code != http.StatusForbidden {
 		t.Errorf("wrong CSRF token: expected 403, got %d", rec.Code)
 	}
 	if rec := do(server, http.MethodGet, "/admin/passes", nil, session); rec.Code != http.StatusMethodNotAllowed {
@@ -293,7 +306,7 @@ func TestAdminActionsNeedSessionAndCSRF(t *testing.T) {
 	}
 
 	// A pass holder is not an admin.
-	token, _, _ := server.auth.CreatePass("")
+	token, _, _ := server.auth.CreatePass("", []string{"film.mp4"})
 	page := do(server, http.MethodGet, "/admin?pass="+token, nil)
 	if strings.Contains(page.Body.String(), "Create 24-hour pass") {
 		t.Error("a pass must not open the admin page")
@@ -308,5 +321,133 @@ func TestNoAuthServesOpenly(t *testing.T) {
 	}
 	if rec := do(server, http.MethodGet, "/admin", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("expected no admin page without auth, got %d", rec.Code)
+	}
+}
+
+func TestPassOnlyOpensItsFiles(t *testing.T) {
+	server, _ := newAuthServer(t)
+	token, _, err := server.auth.CreatePass("", []string{"film.mp4", "shows/ep 1.mkv"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := "?pass=" + token
+
+	for target, want := range map[string]string{
+		"/film.mp4" + q:         "0123456789",
+		"/shows/ep%201.mkv" + q: "episode-one",
+	} {
+		rec := do(server, http.MethodGet, target, nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("%s: expected the file, got %d %q", target, rec.Code, rec.Body.String())
+		}
+	}
+
+	for _, target := range []string{
+		"/other.mp4" + q,
+		"/other.mp4?watch=1&pass=" + token,
+		"/shows/../other.mp4" + q,
+		"/film.mp4/../other.mp4" + q,
+		"/shows" + q,
+		"/admin/../other.mp4" + q,
+	} {
+		rec := do(server, http.MethodGet, target, nil)
+		if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "abcdefghij") {
+			t.Errorf("%s: a file outside the pass was served (%d)", target, rec.Code)
+		}
+	}
+
+	// The same holds when the pass arrives by cookie.
+	cookie := cookieNamed(do(server, http.MethodGet, "/"+q, nil), passCookie)
+	if rec := do(server, http.MethodGet, "/other.mp4", nil, cookie); rec.Code != http.StatusNotFound {
+		t.Errorf("cookie pass: expected 404 for a file outside the pass, got %d", rec.Code)
+	}
+}
+
+func TestListingShowsOnlyPassFiles(t *testing.T) {
+	server, _ := newAuthServer(t)
+	token, _, _ := server.auth.CreatePass("", []string{"shows/ep 1.mkv"})
+
+	body := do(server, http.MethodGet, "/?pass="+token, nil).Body.String()
+	if !strings.Contains(body, "shows/ep 1.mkv") {
+		t.Error("listing should show the file the pass covers")
+	}
+	if strings.Contains(body, "film.mp4") || strings.Contains(body, "other.mp4") {
+		t.Error("listing leaked files the pass does not cover")
+	}
+
+	session, _ := adminLogin(t, server)
+	body = do(server, http.MethodGet, "/", nil, session).Body.String()
+	for _, name := range []string{"film.mp4", "other.mp4", "shows/ep 1.mkv"} {
+		if !strings.Contains(body, name) {
+			t.Errorf("admin listing should show %s", name)
+		}
+	}
+}
+
+func TestPlayerPage(t *testing.T) {
+	server, _ := newAuthServer(t)
+	token, _, _ := server.auth.CreatePass("", []string{"shows/ep 1.mkv"})
+
+	rec := do(server, http.MethodGet, "/shows/ep%201.mkv?watch=1&pass="+token, nil)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("player: expected an HTML page, got %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<video id="player" src="/shows/ep%201.mkv?pass=`+token+`"`) {
+		t.Errorf("player should stream the file with the pass in its source:\n%s", body)
+	}
+	if strings.Contains(body, "episode-one") {
+		t.Error("player page should not contain the file body")
+	}
+
+	if rec := do(server, http.MethodGet, "/missing.mp4?watch=1&pass="+token, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("player for a missing file: expected 404, got %d", rec.Code)
+	}
+}
+
+func TestPassWithoutFilesOpensNothing(t *testing.T) {
+	server, _ := newAuthServer(t)
+	if _, _, err := server.auth.CreatePass("", nil); err == nil {
+		t.Error("creating a pass with no files should fail")
+	}
+
+	// A pass made before passes were scoped has no files recorded.
+	token := "0123456789abcdef0123456789abcdef"
+	now := server.auth.now()
+	_, err := server.auth.db.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at) VALUES (?, '', ?, ?)`,
+		hashToken(token), now.Unix(), now.Add(time.Hour).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(server, http.MethodGet, "/film.mp4?pass="+token, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("unscoped pass: expected 404 for a file, got %d", rec.Code)
+	}
+	if body := do(server, http.MethodGet, "/?pass="+token, nil).Body.String(); strings.Contains(body, "film.mp4") {
+		t.Error("unscoped pass should list nothing")
+	}
+}
+
+func TestAdminPassNeedsLibraryFiles(t *testing.T) {
+	server, _ := newAuthServer(t)
+	session, csrf := adminLogin(t, server)
+
+	for _, files := range [][]string{nil, {"../outside.mp4"}, {"nope.mp4"}} {
+		rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "file": files}, session)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("files %v: expected 400, got %d", files, rec.Code)
+		}
+	}
+	if passes, _ := server.auth.ListPasses(); len(passes) != 0 {
+		t.Errorf("expected no passes, got %d", len(passes))
+	}
+
+	// One file: the link opens the player for it.
+	rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "file": {"shows/ep 1.mkv"}}, session)
+	if !regexp.MustCompile(`http://example\.com/shows/ep%201\.mkv\?watch=1&amp;pass=[0-9a-f]{32}`).MatchString(rec.Body.String()) {
+		t.Errorf("single-file pass should link to the player:\n%s", rec.Body.String())
+	}
+	passes, _ := server.auth.ListPasses()
+	if len(passes) != 1 || len(passes[0].Files) != 1 || passes[0].Files[0] != "shows/ep 1.mkv" {
+		t.Errorf("expected the pass to record its file, got %+v", passes)
 	}
 }
