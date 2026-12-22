@@ -438,6 +438,7 @@ func (a *Auth) Require(next http.HandlerFunc) http.HandlerFunc {
 // Routes registers the admin page on mux.
 func (a *Auth) Routes(mux *http.ServeMux, wrap func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("/admin", wrap(a.handleAdmin))
+	mux.HandleFunc("/admin/status.json", wrap(a.handleStatus))
 	mux.HandleFunc("/admin/login", wrap(a.handleLogin))
 	mux.HandleFunc("/admin/logout", wrap(a.adminAction(a.handleLogout)))
 	mux.HandleFunc("/admin/passes", wrap(a.adminAction(a.handleCreate)))
@@ -730,6 +731,7 @@ const pageStyle = paletteStyle + `
         .files label { display: block; padding: 3px 0; font-size: 14px; }
         .files label[hidden], .files input.title[hidden] { display: none; }
         .files input.title { display: block; margin: 4px 0 6px 22px; width: calc(100% - 22px); box-sizing: border-box; }
+        table[hidden], h1[hidden], p[hidden] { display: none; }
         details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
         form.inline { display: inline; }
         .prepare { margin-left: 16px; }
@@ -792,7 +794,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>` + pageStyle + `</style>
 </head>
-<body>
+<body data-csrf="{{.CSRF}}">
     <h1>Passes</h1>
     {{if .NewLink}}
     <p>New pass link. It is shown only this once:</p>
@@ -843,17 +845,17 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     {{else}}
     <p class="muted">The library has no videos to make a pass for.</p>
     {{end}}
-    {{if .Passes}}
-    <table>
-        <tr><th>Label</th><th>Files</th><th>Status</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr>
+    <table id="passes"{{if not .Passes}} hidden{{end}}>
+        <thead><tr><th>Label</th><th>Files</th><th>Status</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead>
+        <tbody>
         {{range .Passes}}{{$status := .Status $.Now}}
-        <tr>
+        <tr data-pass-id="{{.ID}}">
             <td>{{if .Label}}{{.Label}}{{else}}<span class="muted">(no label)</span>{{end}}</td>
             <td>{{if eq (len .Files) 1}}{{index .Files 0}}{{else}}<details><summary>{{len .Files}} files</summary><ul>{{range .Files}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</td>
             <td class="{{$status}}">{{$status}}</td>
             <td>{{stamp .CreatedAt}}</td>
             <td>{{stamp .ExpiresAt}}</td>
-            <td>{{stampPtr .LastUsedAt}}</td>
+            <td class="last-used">{{stampPtr .LastUsedAt}}</td>
             <td>{{if eq $status "active"}}<form class="inline" method="post" action="/admin/revoke">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
@@ -861,25 +863,25 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
             </form>{{end}}</td>
         </tr>
         {{end}}
+        </tbody>
     </table>
-    {{else}}
-    <p class="muted">No passes yet.</p>
-    {{end}}
-    {{if or .Jobs .Prepared}}
-    <h1 style="margin-top: 40px;">Prepared copies</h1>
-    <table>
-        <tr><th>File</th><th>Quality</th><th>Status</th><th>Size</th><th></th></tr>
+    <p class="muted" id="no-passes"{{if .Passes}} hidden{{end}}>No passes yet.</p>
+    {{if .CanPrepare}}
+    <h1 id="prepared-title" style="margin-top: 40px;"{{if not (or .Jobs .Prepared)}} hidden{{end}}>Prepared copies</h1>
+    <table id="prepared"{{if not (or .Jobs .Prepared)}} hidden{{end}}>
+        <thead><tr><th>File</th><th>Quality</th><th>Status</th><th>Size</th><th></th></tr></thead>
+        <tbody>
         {{range .Jobs}}
-        <tr>
+        <tr class="job" data-state="{{.State}}" data-key="job:{{.Name}}|{{.Quality}}">
             <td>{{.Name}}</td>
             <td>{{.Quality}}</td>
-            <td class="{{if eq .State "failed"}}error{{else if eq .State "queued"}}queued{{else if eq .State "running"}}running{{else}}muted{{end}}">{{.State}}{{if eq .State "running"}} {{.Percent}}%{{end}}{{if .Error}}: {{.Error}}{{end}}</td>
+            <td class="{{if eq .State "failed"}}error{{else if eq .State "queued"}}queued{{else if eq .State "running"}}running{{else}}muted{{end}}"><span class="state">{{.State}}</span>{{if eq .State "running"}} <span class="percent">{{.Percent}}%</span>{{end}}{{if .Error}}<span class="err">: {{.Error}}</span>{{end}}</td>
             <td></td>
             <td></td>
         </tr>
         {{end}}
         {{range .Prepared}}
-        <tr>
+        <tr data-key="prep:{{.Key}}">
             <td>{{.Name}}</td>
             <td>{{.Height}}p</td>
             <td class="ready">ready</td>
@@ -891,6 +893,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
             </form></td>
         </tr>
         {{end}}
+        </tbody>
     </table>
     {{end}}
     <p style="margin-top: 30px;"><a href="/">Library</a></p>
@@ -898,5 +901,6 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
         <input type="hidden" name="csrf" value="{{.CSRF}}">
         <button type="submit" class="secondary">Sign out</button>
     </form>
+    <script>` + refreshScript + `</script>
 </body>
 </html>`))
