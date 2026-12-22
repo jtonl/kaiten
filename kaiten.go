@@ -572,11 +572,36 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         var current = {{.Default}};
         document.getElementById('direct').textContent = new URL(sources[0].src, location.href).href;
 
+        var skipSeconds = 10;
+
+        function skip(seconds) {
+            var duration = player.duration();
+            var target = player.currentTime() + seconds;
+            if (isFinite(duration)) target = Math.min(target, duration);
+            player.currentTime(Math.max(0, target));
+        }
+
+        // Supplying a handler replaces Video.js's default keys, so the usual
+        // ones are kept here alongside the two skips.
+        function hotkeys(event) {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            switch (event.key) {
+            case 'ArrowLeft': case 'j': case 'J': skip(-skipSeconds); break;
+            case 'ArrowRight': case 'l': case 'L': skip(skipSeconds); break;
+            case ' ': case 'k': case 'K': player.paused() ? player.play() : player.pause(); break;
+            case 'f': case 'F': player.isFullscreen() ? player.exitFullscreen() : player.requestFullscreen(); break;
+            case 'm': case 'M': player.muted(!player.muted()); break;
+            default: return;
+            }
+            event.preventDefault();
+        }
+
         var player = videojs('player', {
             fluid: true,
             autoplay: true,
             playbackRates: [0.5, 1, 1.25, 1.5, 2],
-            userActions: { hotkeys: true },
+            controlBar: { skipButtons: { backward: skipSeconds, forward: skipSeconds } },
+            userActions: { hotkeys: hotkeys },
             html5: { vhs: { overrideNative: !videojs.browser.IS_SAFARI } }
         });
 
