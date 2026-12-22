@@ -614,7 +614,13 @@ const pageStyle = `
         .files label[hidden] { display: none; }
         details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
         form.inline { display: inline; }
-        .prepare { margin-left: 16px; }`
+        .prepare { margin-left: 16px; }
+        @media (max-width: 600px) {
+            body { margin: 12px; }
+            input[type=text], input[type=password] { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+            table { display: block; overflow-x: auto; }
+            .prepare { margin-left: 0; display: block; margin-top: 8px; }
+        }`
 
 var gateTmpl = template.Must(template.New("gate").Parse(`<!DOCTYPE html>
 <html>

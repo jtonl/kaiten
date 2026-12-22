@@ -397,7 +397,13 @@ const libraryStyle = `
         .file-size, .note { color: #666; font-size: 14px; }
         .direct { font-size: 14px; margin-left: 8px; }
         .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
-        .error { color: #b00020; }`
+        .error { color: #b00020; }
+        @media (max-width: 600px) {
+            body { margin: 12px; }
+            h1 { font-size: 20px; overflow-wrap: anywhere; }
+            .file-list a { overflow-wrap: anywhere; }
+            .link { max-width: 100%; box-sizing: border-box; }
+        }`
 
 var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
 <html>
@@ -555,6 +561,24 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         .player-box { max-width: 1100px; }
         .vjs-quality-button .vjs-icon-placeholder { font-size: 1.1em; line-height: 2.7; font-weight: bold; }
         .vjs-quality-button .vjs-menu { width: 9em; left: -3em; }
+        /* Stops a double tap from zooming the page, so it can mean "skip". */
+        .video-js { touch-action: manipulation; }
+        .skip-flash {
+            position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+            padding: 10px 16px; border-radius: 24px; background: rgba(0, 0, 0, 0.6);
+            color: #fff; font-size: 18px; font-weight: bold; pointer-events: none;
+            opacity: 0; transition: opacity 0.25s;
+        }
+        .skip-flash.back { left: 8%; }
+        .skip-flash.forward { right: 8%; }
+        .skip-flash.shown { opacity: 1; transition: none; }
+        @media (max-width: 600px) {
+            /* A phone has its own volume keys; these three are what would
+               otherwise push quality and fullscreen off the bar. */
+            .video-js .vjs-volume-panel,
+            .video-js .vjs-picture-in-picture-control,
+            .video-js .vjs-playback-rate { display: none; }
+        }
     </style>
 </head>
 <body>
@@ -572,12 +596,71 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         var current = {{.Default}};
         document.getElementById('direct').textContent = new URL(sources[0].src, location.href).href;
 
+        var skipSeconds = 10;
+
+        function skip(seconds) {
+            var duration = player.duration();
+            var target = player.currentTime() + seconds;
+            if (isFinite(duration)) target = Math.min(target, duration);
+            player.currentTime(Math.max(0, target));
+        }
+
+        // Supplying a handler replaces Video.js's default keys, so the usual
+        // ones are kept here alongside the two skips.
+        function hotkeys(event) {
+            if (event.ctrlKey || event.metaKey || event.altKey) return;
+            switch (event.key) {
+            case 'ArrowLeft': case 'j': case 'J': skip(-skipSeconds); break;
+            case 'ArrowRight': case 'l': case 'L': skip(skipSeconds); break;
+            case ' ': case 'k': case 'K': player.paused() ? player.play() : player.pause(); break;
+            case 'f': case 'F': player.isFullscreen() ? player.exitFullscreen() : player.requestFullscreen(); break;
+            case 'm': case 'M': player.muted(!player.muted()); break;
+            default: return;
+            }
+            event.preventDefault();
+        }
+
         var player = videojs('player', {
             fluid: true,
             autoplay: true,
             playbackRates: [0.5, 1, 1.25, 1.5, 2],
-            userActions: { hotkeys: true },
+            controlBar: { skipButtons: { backward: skipSeconds, forward: skipSeconds } },
+            userActions: { hotkeys: hotkeys },
             html5: { vhs: { overrideNative: !videojs.browser.IS_SAFARI } }
+        });
+
+        // Double tap the left or right third of the picture to skip, as on a phone's video apps.
+        var flashes = {};
+        [['back', -1], ['forward', 1]].forEach(function (side) {
+            var el = document.createElement('div');
+            el.className = 'skip-flash ' + side[0];
+            el.textContent = (side[1] < 0 ? '\u2212' : '+') + skipSeconds + 's';
+            player.el().appendChild(el);
+            flashes[side[1]] = el;
+        });
+        var flashTimer;
+        function flash(side) {
+            Object.keys(flashes).forEach(function (key) { flashes[key].classList.remove('shown'); });
+            flashes[side].classList.add('shown');
+            clearTimeout(flashTimer);
+            flashTimer = setTimeout(function () { flashes[side].classList.remove('shown'); }, 450);
+        }
+
+        var lastTap = { time: 0, side: 0 };
+        player.el().addEventListener('touchend', function (event) {
+            if (event.target.closest('.vjs-control-bar, .vjs-menu, .vjs-big-play-button')) return;
+            var box = player.el().getBoundingClientRect();
+            var x = (event.changedTouches[0].clientX - box.left) / box.width;
+            var side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;
+            var now = Date.now();
+            if (side !== 0 && side === lastTap.side && now - lastTap.time < 350) {
+                skip(side * skipSeconds);
+                flash(side);
+                lastTap = { time: 0, side: 0 };
+                event.preventDefault();
+            } else {
+                lastTap = { time: now, side: side };
+            }
         });
 
         function select(index, resumeAt) {

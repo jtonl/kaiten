@@ -399,6 +399,9 @@ func TestPlayerPage(t *testing.T) {
 	if strings.Contains(body, "episode-one") {
 		t.Error("player page should not contain the file body")
 	}
+	if !strings.Contains(body, "skipButtons: { backward: skipSeconds, forward: skipSeconds }") {
+		t.Error("player should have the skip buttons turned on")
+	}
 	// A size rule on the bare <video> element outranks Video.js's fullscreen
 	// styles and leaves the picture small inside a fullscreen player.
 	if regexp.MustCompile(`(?m)^\s*video\s*\{`).MatchString(body) {

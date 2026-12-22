@@ -137,6 +137,8 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 ### Web Player and Transcoding
 Each file plays at `/<file>?watch=1` in an embedded [Video.js](https://videojs.com/) player (Apache-2.0, compiled into the binary). When `ffmpeg` and `ffprobe` are on the `PATH`, its quality menu offers the original file plus 1080p, 720p and 480p, leaving out anything larger than the source.
 
+- **Skipping**: the control bar has 10-second back and forward buttons. With the player focused, the left and right arrow keys (or J and L) do the same; K or space plays and pauses, F toggles fullscreen and M mutes.
+- **On a phone**: double-tap the left or right third of the picture to skip back or forward 10 seconds. The control bar drops volume, speed and picture-in-picture so that quality and fullscreen fit.
 - **Original** streams the file untouched. Browsers play MP4 (H.264/AAC) and WebM, some play MKV, and none play AVI, WMV, FLV, HEVC or AC3/DTS audio. The player starts on a transcode for files a browser is unlikely to play and switches to one if the original fails.
 - **Transcoded qualities** are H.264/AAC HLS made by ffmpeg while you watch. Seeking restarts ffmpeg at the new position; ffmpeg stops a minute after the last request. HDR sources are tone-mapped when ffmpeg has the `zscale` filter.
 - **Prepared copies**: on `/admin`, tick files and press "Prepare 1080p" or "Prepare 720p" to transcode them in full ahead of time. Prepared copies are kept until deleted there; segments made while watching are removed after 24 hours.
