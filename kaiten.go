@@ -396,7 +396,6 @@ const libraryStyle = `
         .video-file { font-weight: bold; font-size: 16px; }
         .file-size, .note { color: #666; font-size: 14px; }
         .direct { font-size: 14px; margin-left: 8px; }
-        video { width: 100%; max-width: 1100px; max-height: 75vh; background: #000; display: block; }
         .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
         .error { color: #b00020; }`
 

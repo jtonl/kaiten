@@ -399,6 +399,11 @@ func TestPlayerPage(t *testing.T) {
 	if strings.Contains(body, "episode-one") {
 		t.Error("player page should not contain the file body")
 	}
+	// A size rule on the bare <video> element outranks Video.js's fullscreen
+	// styles and leaves the picture small inside a fullscreen player.
+	if regexp.MustCompile(`(?m)^\s*video\s*\{`).MatchString(body) {
+		t.Error("player page must not style the bare video element")
+	}
 
 	if rec := do(server, http.MethodGet, "/missing.mp4?watch=1&pass="+token, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("player for a missing file: expected 404, got %d", rec.Code)
