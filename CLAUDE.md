@@ -117,6 +117,12 @@ export KAITEN_ADMIN_PASSWORD=...
 
 # SQLite file holding pass hashes (default ./kaiten.db)
 export KAITEN_DB=/path/to/kaiten.db
+
+# Where transcoded HLS segments are written (default ./kaiten-cache)
+export KAITEN_CACHE_DIR=/path/to/kaiten-cache
+
+# On-the-fly transcodes allowed at once (default 2)
+export KAITEN_MAX_TRANSCODES=2
 ```
 
 ## Development Notes
@@ -166,7 +172,7 @@ GOOS=darwin GOARCH=amd64 go build -o kaiten-darwin-amd64 .
 ```
 
 ## Single File Architecture
-The server lives in `kaiten.go` and access control in `auth.go`. Key implementation details:
+The server lives in `kaiten.go`, access control in `auth.go` and ffmpeg transcoding in `transcode.go`. `assets/` holds the vendored Video.js build, embedded with go:embed and served under `/_kaiten/`. Transcoding tests skip themselves when ffmpeg is not installed. Key implementation details:
 - Main HTTP handler at kaiten.go:39-91 processes all requests
 - Range request logic at kaiten.go:93-166 implements RFC 7233 for video seeking
 - File browser template embedded at kaiten.go:200-233 for web interface

@@ -6,6 +6,9 @@ kaiten-*
 # Pass database
 kaiten.db*
 
+# Transcoded segments
+kaiten-cache/
+
 # Test binaries
 *.test
 

@@ -64,6 +64,8 @@ type Auth struct {
 	now           func() time.Time
 	failDelay     time.Duration
 	library       func() []FileInfo // videos a pass can be scoped to
+	transcoder    *Transcoder       // nil when ffmpeg is not installed
+	resolve       func(name string) (string, bool)
 
 	mu       sync.Mutex
 	sessions map[string]adminSession
@@ -354,6 +356,8 @@ func (a *Auth) Routes(mux *http.ServeMux, wrap func(http.HandlerFunc) http.Handl
 	mux.HandleFunc("/admin/logout", wrap(a.adminAction(a.handleLogout)))
 	mux.HandleFunc("/admin/passes", wrap(a.adminAction(a.handleCreate)))
 	mux.HandleFunc("/admin/revoke", wrap(a.adminAction(a.handleRevoke)))
+	mux.HandleFunc("/admin/prepare", wrap(a.adminAction(a.handlePrepare)))
+	mux.HandleFunc("/admin/prepared/delete", wrap(a.adminAction(a.handleDeletePrepared)))
 }
 
 type adminView struct {
@@ -363,6 +367,10 @@ type adminView struct {
 	Library []FileInfo
 	NewLink string
 	Error   string
+
+	CanPrepare bool
+	Jobs       []JobView
+	Prepared   []Prepared
 }
 
 func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink, errMsg string) {
@@ -380,7 +388,13 @@ func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink, errMs
 	if errMsg != "" {
 		w.WriteHeader(http.StatusBadRequest)
 	}
-	adminTmpl.Execute(w, adminView{CSRF: s.csrf, Now: a.now(), Passes: passes, Library: library, NewLink: newLink, Error: errMsg})
+	view := adminView{CSRF: s.csrf, Now: a.now(), Passes: passes, Library: library, NewLink: newLink, Error: errMsg}
+	if a.transcoder != nil && a.resolve != nil {
+		view.CanPrepare = true
+		view.Jobs = a.transcoder.Jobs()
+		view.Prepared = a.transcoder.ListPrepared()
+	}
+	adminTmpl.Execute(w, view)
 }
 
 func renderLogin(w http.ResponseWriter, status int, failed bool) {
@@ -523,6 +537,52 @@ func (a *Auth) handleRevoke(w http.ResponseWriter, r *http.Request, _ adminSessi
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
+// handlePrepare queues the ticked files for a whole-file transcode.
+func (a *Auth) handlePrepare(w http.ResponseWriter, r *http.Request, s adminSession) {
+	if a.transcoder == nil || a.resolve == nil {
+		http.Error(w, "Transcoding is not available", http.StatusNotFound)
+		return
+	}
+	height, _ := strconv.Atoi(r.FormValue("height"))
+	q, ok := qualityByHeight(height)
+	if !ok {
+		http.Error(w, "Invalid quality", http.StatusBadRequest)
+		return
+	}
+	queued := 0
+	for _, name := range r.Form["file"] {
+		src, ok := a.resolve(name)
+		if !ok {
+			continue
+		}
+		info, err := a.transcoder.Probe(src)
+		// A rendition taller than the source would only be an upscale.
+		if err != nil || info.Duration <= 0 || q.Height > info.Height {
+			continue
+		}
+		if a.transcoder.Prepare(libraryPath(name), src, info, q) == nil {
+			queued++
+		}
+	}
+	if queued == 0 {
+		a.renderAdmin(w, s, "", "Select at least one file that is "+q.Label()+" or larger to prepare.")
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
+func (a *Auth) handleDeletePrepared(w http.ResponseWriter, r *http.Request, _ adminSession) {
+	if a.transcoder == nil {
+		http.Error(w, "Transcoding is not available", http.StatusNotFound)
+		return
+	}
+	if err := a.transcoder.DeletePrepared(r.FormValue("key")); err != nil {
+		http.Error(w, "Invalid prepared copy", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/admin", http.StatusSeeOther)
+}
+
 func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request, _ adminSession) {
 	if c, err := r.Cookie(adminCookie); err == nil {
 		a.mu.Lock()
@@ -548,7 +608,8 @@ const pageStyle = `
         .files label { display: block; padding: 3px 0; font-size: 14px; }
         .files label[hidden] { display: none; }
         details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
-        form.inline { display: inline; }`
+        form.inline { display: inline; }
+        .prepare { margin-left: 16px; }`
 
 var gateTmpl = template.Must(template.New("gate").Parse(`<!DOCTYPE html>
 <html>
@@ -618,6 +679,12 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
         </div>
         <input type="text" name="label" placeholder="Who is it for? (optional)" maxlength="80" autocomplete="off">
         <button type="submit">Create 24-hour pass</button>
+        {{if .CanPrepare}}
+        <span class="prepare">
+            <button type="submit" formaction="/admin/prepare" name="height" value="1080">Prepare 1080p</button>
+            <button type="submit" formaction="/admin/prepare" name="height" value="720">Prepare 720p</button>
+        </span>
+        {{end}}
     </form>
     <script>
         var rows = Array.prototype.slice.call(document.querySelectorAll('#files label'));
@@ -656,6 +723,34 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     </table>
     {{else}}
     <p class="muted">No passes yet.</p>
+    {{end}}
+    {{if or .Jobs .Prepared}}
+    <h1 style="margin-top: 40px;">Prepared copies</h1>
+    <table>
+        <tr><th>File</th><th>Quality</th><th>Status</th><th>Size</th><th></th></tr>
+        {{range .Jobs}}
+        <tr>
+            <td>{{.Name}}</td>
+            <td>{{.Quality}}</td>
+            <td class="{{if eq .State "failed"}}error{{else}}muted{{end}}">{{.State}}{{if eq .State "running"}} {{.Percent}}%{{end}}{{if .Error}}: {{.Error}}{{end}}</td>
+            <td></td>
+            <td></td>
+        </tr>
+        {{end}}
+        {{range .Prepared}}
+        <tr>
+            <td>{{.Name}}</td>
+            <td>{{.Height}}p</td>
+            <td class="active">ready</td>
+            <td>{{printf "%.0f" .SizeMB}} MB</td>
+            <td><form class="inline" method="post" action="/admin/prepared/delete">
+                <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                <input type="hidden" name="key" value="{{.Key}}">
+                <button type="submit">Delete</button>
+            </form></td>
+        </tr>
+        {{end}}
+    </table>
     {{end}}
     <p style="margin-top: 30px;"><a href="/">Library</a></p>
     <form method="post" action="/admin/logout">
