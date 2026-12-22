@@ -22,6 +22,7 @@ type VideoServer struct {
 	port      string
 	videoDir  string
 	startTime time.Time
+	auth      *Auth // nil serves the library without access control
 }
 
 func NewVideoServer(port, videoDir string) *VideoServer {
@@ -32,13 +33,24 @@ func NewVideoServer(port, videoDir string) *VideoServer {
 	}
 }
 
-func (s *VideoServer) Start() {
-	// Set up HTTP handler with logging middleware
-	http.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
+// Handler returns the server's routes: the library, and the admin page when
+// access control is on.
+func (s *VideoServer) Handler() http.Handler {
+	mux := http.NewServeMux()
+	if s.auth == nil {
+		mux.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
+		return mux
+	}
+	mux.HandleFunc("/", s.loggingMiddleware(s.auth.Require(s.handleRequest)))
+	s.auth.Routes(mux, s.loggingMiddleware)
+	return mux
+}
 
+func (s *VideoServer) Start() {
 	// Create HTTP server
 	server := &http.Server{
-		Addr: ":" + s.port,
+		Addr:    ":" + s.port,
+		Handler: s.Handler(),
 	}
 
 	// Set up graceful shutdown
@@ -310,9 +322,9 @@ func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 <body>
     <h1>Available Videos</h1>
     <ul class="file-list">
-        {{range .}}
+        {{range .Files}}
         <li>
-            <a href="/{{.Name}}" class="video-file">{{.Name}}</a>
+            <a href="/{{.Name}}{{if $.Pass}}?pass={{$.Pass}}{{end}}" class="video-file">{{.Name}}</a>
             <span class="file-size"> ({{printf "%.2f" .SizeMB}} MB)</span>
         </li>
         {{end}}
@@ -324,7 +336,10 @@ func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 </html>`
 
 	t := template.Must(template.New("files").Parse(tmpl))
-	t.Execute(w, files)
+	t.Execute(w, struct {
+		Files []FileInfo
+		Pass  string
+	}{files, passTokenFrom(r.Context())})
 }
 
 type FileInfo struct {
@@ -377,5 +392,27 @@ func main() {
 	}
 
 	server := NewVideoServer(port, absVideoDir)
+
+	if os.Getenv("KAITEN_NO_AUTH") == "1" {
+		log.Println("KAITEN_NO_AUTH=1: serving without access control")
+	} else {
+		adminPassword := os.Getenv("KAITEN_ADMIN_PASSWORD")
+		if adminPassword == "" {
+			log.Fatal("Set KAITEN_ADMIN_PASSWORD to protect the library with passes, or KAITEN_NO_AUTH=1 to serve it openly")
+		}
+		dbPath := firstEnv("KAITEN_DB")
+		if dbPath == "" {
+			dbPath = "kaiten.db"
+		}
+		auth, err := OpenAuth(dbPath, adminPassword)
+		if err != nil {
+			log.Fatalf("Error opening pass database %s: %v", dbPath, err)
+		}
+		defer auth.Close()
+		server.auth = auth
+		fmt.Printf("Pass database: %s\n", dbPath)
+		fmt.Printf("Create passes at: http://0.0.0.0:%s/admin\n", port)
+	}
+
 	server.Start()
 }

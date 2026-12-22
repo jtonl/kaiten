@@ -10,7 +10,7 @@ A lightweight, high-performance HTTP video streaming server written in Go. Strea
 - **Web File Browser**: Built-in HTML interface to browse available videos
 - **High Performance**: Concurrent streaming with efficient 1MB chunked delivery
 - **Security**: Directory traversal protection
-- **Zero Dependencies**: Single binary using only Go standard library
+- **Single Binary**: Go standard library plus an embedded pure-Go SQLite for passes; nothing to install alongside it
 - **Cross-Platform**: Linux, Windows, macOS support
 - **Production Ready**: Comprehensive test suite with CI/CD validation
 
@@ -110,6 +110,22 @@ export KAITEN_DIR=/path/to/videos
 
 The earlier `VS_PORT` and `VS_DIR` names still work when the `KAITEN_` ones are unset.
 
+### Access Passes
+The library is only served to requests that carry a pass. A pass works for 24 hours from the moment it is created.
+
+```bash
+export KAITEN_ADMIN_PASSWORD='choose-a-long-password'
+export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
+./kaiten /path/to/videos
+```
+
+1. Open `/admin`, sign in with the admin password and create a pass.
+2. Send the resulting link (`https://your-host/?pass=...`). It is shown once; only a hash is stored.
+3. Browsers keep the pass in a cookie. Links in the listing carry `?pass=...` so they can be pasted into VLC or mpv as they are.
+4. Revoke a pass from the same page to cut it off early.
+
+kaiten refuses to start without `KAITEN_ADMIN_PASSWORD`. Set `KAITEN_NO_AUTH=1` to serve openly on a trusted network. `/health` is always open.
+
 ### Systemd Service
 ```ini
 [Unit]
@@ -130,7 +146,7 @@ WantedBy=multi-user.target
 
 - **Directory traversal protection**: Prevents access outside specified video directory
 - **No file uploads**: Read-only server, no write operations
-- **No authentication**: Designed for trusted networks (add reverse proxy for auth)
+- **Access passes**: 24-hour passes minted from a password-protected admin page (see Access Passes)
 
 ## 🧪 Testing & Quality
 

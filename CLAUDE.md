@@ -51,7 +51,7 @@ go mod tidy
 ### CI/CD
 ```bash
 # GitHub Actions workflow runs on push/PR to master
-# Tests across Go versions 1.18-1.21
+# Tests on Go 1.26 and the current stable release
 # Cross-platform builds available as artifacts
 ```
 
@@ -111,6 +111,12 @@ export KAITEN_PORT=32767
 
 # Set custom video directory (alternative to command line)
 export KAITEN_DIR=/path/to/videos
+
+# Required unless KAITEN_NO_AUTH=1: password for /admin, where 24-hour passes are created
+export KAITEN_ADMIN_PASSWORD=...
+
+# SQLite file holding pass hashes (default ./kaiten.db)
+export KAITEN_DB=/path/to/kaiten.db
 ```
 
 ## Development Notes
@@ -125,7 +131,7 @@ export KAITEN_DIR=/path/to/videos
 
 - Directory traversal protection implemented via `filepath.Abs()` prefix checking
 - Read-only server - no file upload or modification capabilities
-- No authentication - intended for trusted network environments
+- Access control lives in auth.go: every route except /health needs a pass (`?pass=` or cookie) or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo)
 
 ## Code Quality Assessment
 
@@ -135,7 +141,7 @@ export KAITEN_DIR=/path/to/videos
 - RFC 7233 compliant HTTP Range Request implementation for video seeking
 - Memory-efficient 1MB chunked streaming prevents memory exhaustion
 - Robust directory traversal protection using `filepath.Abs()` prefix checking
-- Zero external dependencies - uses only Go standard library
+- One external dependency: modernc.org/sqlite (pure Go), for the pass database
 
 ### Priority Improvements (from CODE_REVIEW.md)
 1. **Add graceful shutdown** - Handle SIGINT/SIGTERM for clean shutdown
@@ -144,7 +150,7 @@ export KAITEN_DIR=/path/to/videos
 4. **Health check endpoint** - Add `/health` for monitoring systems
 
 ### Production Considerations
-- Currently designed for trusted network environments (no authentication)
+- Pass-based access control is on by default; KAITEN_NO_AUTH=1 restores open serving for trusted networks
 - Stateless design enables horizontal scaling and load balancing
 - Single binary deployment with minimal configuration requirements
 
@@ -160,7 +166,7 @@ GOOS=darwin GOARCH=amd64 go build -o kaiten-darwin-amd64 .
 ```
 
 ## Single File Architecture
-This application consists of a single Go file (`kaiten.go`) with no external dependencies. Key implementation details:
+The server lives in `kaiten.go` and access control in `auth.go`. Key implementation details:
 - Main HTTP handler at kaiten.go:39-91 processes all requests
 - Range request logic at kaiten.go:93-166 implements RFC 7233 for video seeking
 - File browser template embedded at kaiten.go:200-233 for web interface
