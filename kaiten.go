@@ -417,7 +417,7 @@ const paletteStyle = `
         button { background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
         button:hover { background: var(--border); }
         button[type=submit]:not([formaction]):not(.danger):not(.secondary) { background: var(--fill); border-color: var(--fill); color: var(--on-accent); }
-        button[type=submit]:not([formaction]):not(.danger):not(.secondary):hover { background: var(--accent); border-color: var(--accent); }
+        button[type=submit]:not([formaction]):not(.danger):not(.secondary):hover { background: var(--fill); border-color: var(--accent); filter: brightness(1.12); }
         .error { color: var(--danger); }
         .muted, .file-size, .note { color: var(--muted); }
         .link { font-family: monospace; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px; display: inline-block; word-break: break-all; }
