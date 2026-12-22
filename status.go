@@ -33,10 +33,18 @@ type statusPrepared struct {
 	Key    string  `json:"key"`
 }
 
+// statusTitle is a library file's title field: what it holds and what is suggested.
+type statusTitle struct {
+	Path       string `json:"path"`
+	Value      string `json:"value"`
+	Suggestion string `json:"suggestion"`
+}
+
 type adminStatus struct {
 	Passes   []statusPass     `json:"passes"`
 	Jobs     []statusJob      `json:"jobs"`
 	Prepared []statusPrepared `json:"prepared"`
+	Titles   []statusTitle    `json:"titles"`
 }
 
 // handleStatus answers the admin page's refresh script with what the passes
@@ -57,7 +65,7 @@ func (a *Auth) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := a.now()
-	st := adminStatus{Passes: []statusPass{}, Jobs: []statusJob{}, Prepared: []statusPrepared{}}
+	st := adminStatus{Passes: []statusPass{}, Jobs: []statusJob{}, Prepared: []statusPrepared{}, Titles: []statusTitle{}}
 	for _, p := range passes {
 		sp := statusPass{
 			ID:      p.ID,
@@ -79,6 +87,12 @@ func (a *Auth) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, p := range a.transcoder.ListPrepared() {
 			st.Prepared = append(st.Prepared, statusPrepared{Name: p.Name, Height: p.Height, SizeMB: p.SizeMB, Key: p.Key})
+		}
+	}
+	if a.library != nil {
+		for _, f := range a.library() {
+			value, suggestion := a.titleAndSuggestion(f.Name)
+			st.Titles = append(st.Titles, statusTitle{Path: f.Name, Value: value, Suggestion: suggestion})
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -238,7 +252,25 @@ const refreshScript = `
         return row;
     }
 
+    // applyTitles follows the suggestions as they change: the placeholder and
+    // data-suggestion always, the value only while the field still holds the
+    // previous suggestion and is not being edited.
+    function applyTitles(items) {
+        var fields = {};
+        Array.prototype.forEach.call(document.querySelectorAll('input.title'), function (i) { fields[i.name] = i; });
+        items.forEach(function (t) {
+            var f = fields['title:' + t.path];
+            if (!f) { return; }
+            var prev = f.getAttribute('data-suggestion');
+            if (prev === t.suggestion) { return; }
+            if (f.value === prev && document.activeElement !== f && f.value !== t.value) { f.value = t.value; }
+            setAttr(f, 'data-suggestion', t.suggestion);
+            setAttr(f, 'placeholder', t.suggestion);
+        });
+    }
+
     function apply(d) {
+        if (d.titles) { applyTitles(d.titles); }
         if (passes) {
             sync(passes, 'data-pass-id', d.passes, function (p) { return String(p.id); }, makePass, updatePass);
             hidden(passes, d.passes.length === 0);

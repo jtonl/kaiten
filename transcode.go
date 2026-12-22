@@ -181,6 +181,7 @@ type Transcoder struct {
 	idleTimeout time.Duration
 	cacheTTL    time.Duration
 	tonemap     bool
+	onTranscode func(src string) // called when ffmpeg is started for a source file; must not block
 
 	mu        sync.Mutex
 	sessions  map[string]*session
@@ -362,6 +363,9 @@ func (t *Transcoder) startLocked(src, dir string, info MediaInfo, q Quality, sta
 		return nil, err
 	}
 	t.sessions[dir] = s
+	if t.onTranscode != nil {
+		t.onTranscode(src)
+	}
 	go func() {
 		err := s.cmd.Wait()
 		if err != nil {
@@ -605,7 +609,7 @@ func (t *Transcoder) ListPrepared() []Prepared {
 	var out []Prepared
 	markers, _ := filepath.Glob(filepath.Join(t.cacheDir, "*", "*", completeMarker))
 	for _, m := range markers {
-		if filepath.Base(filepath.Dir(filepath.Dir(m))) == thumbDirName {
+		if filepath.Base(filepath.Dir(filepath.Dir(m))) == thumbDirName || filepath.Base(filepath.Dir(filepath.Dir(m))) == agyDirName {
 			continue
 		}
 		data, err := os.ReadFile(m)
@@ -679,7 +683,7 @@ func (t *Transcoder) housekeeping() {
 func (t *Transcoder) sweep() {
 	dirs, _ := filepath.Glob(filepath.Join(t.cacheDir, "*", "*"))
 	for _, dir := range dirs {
-		if filepath.Base(filepath.Dir(dir)) == thumbDirName {
+		if filepath.Base(filepath.Dir(dir)) == thumbDirName || filepath.Base(filepath.Dir(dir)) == agyDirName {
 			continue
 		}
 		fi, err := os.Stat(dir)

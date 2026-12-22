@@ -36,17 +36,23 @@ func SuggestTitle(libraryPath string) string {
 	if name == "" || title == "" {
 		return stem
 	}
+	return formatTitle(title, r.Year, r.Series, r.Episode, r.Subtitle)
+}
+
+// formatTitle writes a title the way viewers see it: "Title (Year)",
+// "Title · S02E07 · Episode Title", "Title · E12", or the title alone.
+func formatTitle(title string, year, series, episode int, subtitle string) string {
 	switch {
-	case r.Series > 0 && r.Episode > 0:
-		out := fmt.Sprintf("%s%sS%02dE%02d", title, titleSeparator, r.Series, r.Episode)
-		if sub := strings.TrimSpace(r.Subtitle); sub != "" {
+	case series > 0 && episode > 0:
+		out := fmt.Sprintf("%s%sS%02dE%02d", title, titleSeparator, series, episode)
+		if sub := strings.TrimSpace(subtitle); sub != "" {
 			out += titleSeparator + sub
 		}
 		return out
-	case r.Episode > 0:
-		return fmt.Sprintf("%s%sE%02d", title, titleSeparator, r.Episode)
-	case r.Year > 0:
-		return fmt.Sprintf("%s (%d)", title, r.Year)
+	case episode > 0:
+		return fmt.Sprintf("%s%sE%02d", title, titleSeparator, episode)
+	case year > 0:
+		return fmt.Sprintf("%s (%d)", title, year)
 	}
 	return title
 }
@@ -72,13 +78,24 @@ func (a *Auth) SetTitle(libraryPath, submitted string) error {
 	if r := []rune(title); len(r) > maxTitleLen {
 		title = strings.TrimSpace(string(r[:maxTitleLen]))
 	}
-	if title == "" || title == SuggestTitle(libraryPath) {
+	if title == "" || title == a.SuggestionFor(libraryPath) {
 		_, err := a.db.Exec(`DELETE FROM titles WHERE path = ?`, libraryPath)
 		return err
 	}
 	_, err := a.db.Exec(`INSERT INTO titles (path, title) VALUES (?, ?)
 		ON CONFLICT(path) DO UPDATE SET title = excluded.title`, libraryPath, title)
 	return err
+}
+
+// SuggestionFor is the suggestion for a library path: the title agy found
+// when title lookup is on and has one, else the parser's.
+func (a *Auth) SuggestionFor(libraryPath string) string {
+	if a != nil {
+		if t, ok := a.agy.Title(libraryPath); ok {
+			return t
+		}
+	}
+	return SuggestTitle(libraryPath)
 }
 
 // TitleFor is what viewers see for a library path: the stored title, else the suggestion.
@@ -88,5 +105,16 @@ func (a *Auth) TitleFor(libraryPath string) string {
 			return t
 		}
 	}
-	return SuggestTitle(libraryPath)
+	return a.SuggestionFor(libraryPath)
+}
+
+// titleAndSuggestion is what the admin form shows for a library path: the
+// stored title, else the suggestion, and the suggestion itself.
+func (a *Auth) titleAndSuggestion(libraryPath string) (title, suggestion string) {
+	suggestion = a.SuggestionFor(libraryPath)
+	title = suggestion
+	if t, ok := a.StoredTitle(libraryPath); ok {
+		title = t
+	}
+	return title, suggestion
 }

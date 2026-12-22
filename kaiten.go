@@ -1060,5 +1060,14 @@ func main() {
 		fmt.Printf("Transcode cache: %s\n", transcoder.cacheDir)
 	}
 
+	if program := os.Getenv("KAITEN_AGY"); program != "" {
+		if lookup, err := server.enableAgy(program); err != nil {
+			log.Printf("KAITEN_AGY is set but title lookup stays off: %v", err)
+		} else {
+			defer lookup.Close()
+			fmt.Printf("Title lookup: %s, run once for each file's first transcode\n", lookup.program)
+		}
+	}
+
 	server.Start()
 }
