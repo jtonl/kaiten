@@ -137,8 +137,8 @@ func TestOpaqueRoutes(t *testing.T) {
 			t.Errorf("list should link %s by hash:\n%s", f, body)
 		}
 	}
-	if !strings.Contains(body, ">ep 1.mkv<") || strings.Contains(body, "shows") || strings.Contains(body, "other.mp4") {
-		t.Errorf("list should show base names only, and only the pass's files:\n%s", body)
+	if !strings.Contains(body, ">ep 1<") || strings.Contains(body, "shows") || strings.Contains(body, "other.mp4") {
+		t.Errorf("list should show titles, not paths, and only the pass's files:\n%s", body)
 	}
 
 	if rec := do(server, http.MethodGet, P, nil); rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != P+"/" {

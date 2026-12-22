@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"html/template"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -125,6 +126,12 @@ func OpenAuth(dbPath, adminPassword string) (*Auth, error) {
 			path       TEXT    NOT NULL,
 			video_hash TEXT,
 			PRIMARY KEY (pass_id, path)
+		)`)
+	}
+	if err == nil {
+		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS titles (
+			path  TEXT PRIMARY KEY,
+			title TEXT NOT NULL
 		)`)
 	}
 	// A database made before opaque addresses has neither column: its passes
@@ -439,11 +446,19 @@ func (a *Auth) Routes(mux *http.ServeMux, wrap func(http.HandlerFunc) http.Handl
 	mux.HandleFunc("/admin/prepared/delete", wrap(a.adminAction(a.handleDeletePrepared)))
 }
 
+// adminFile is a library file as the admin form shows it: the title field is
+// filled with the stored title, or else the suggestion.
+type adminFile struct {
+	FileInfo
+	Title      string
+	Suggestion string
+}
+
 type adminView struct {
 	CSRF    string
 	Now     time.Time
 	Passes  []Pass
-	Library []FileInfo
+	Library []adminFile
 	NewLink string
 	Error   string
 
@@ -460,9 +475,16 @@ func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink, errMs
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	var library []FileInfo
+	var library []adminFile
 	if a.library != nil {
-		library = a.library()
+		for _, f := range a.library() {
+			suggestion := SuggestTitle(f.Name)
+			title := suggestion
+			if t, ok := a.StoredTitle(f.Name); ok {
+				title = t
+			}
+			library = append(library, adminFile{FileInfo: f, Title: title, Suggestion: suggestion})
+		}
 	}
 	if errMsg != "" {
 		w.WriteHeader(http.StatusBadRequest)
@@ -589,6 +611,14 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 		http.Error(w, "Error creating pass", http.StatusInternalServerError)
 		return
 	}
+	// A file whose title field is absent keeps whatever is stored.
+	for _, f := range files {
+		if v, ok := r.Form["title:"+f]; ok && len(v) > 0 {
+			if err := a.SetTitle(f, v[0]); err != nil {
+				log.Printf("storing title for %q: %v", f, err)
+			}
+		}
+	}
 	base := "http://" + r.Host
 	if requestIsHTTPS(r) {
 		base = "https://" + r.Host
@@ -688,7 +718,8 @@ const pageStyle = paletteStyle + `
         button.danger:hover { background: var(--raised); }
         details { color: var(--text); }
         .files label { display: block; padding: 3px 0; font-size: 14px; }
-        .files label[hidden] { display: none; }
+        .files label[hidden], .files input.title[hidden] { display: none; }
+        .files input.title { display: block; margin: 4px 0 6px 22px; width: calc(100% - 22px); box-sizing: border-box; }
         details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
         form.inline { display: inline; }
         .prepare { margin-left: 16px; }
@@ -765,7 +796,8 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
         <button type="button" id="select-shown">Select shown</button>
         <button type="button" id="clear">Clear</button>
         <div class="files" id="files">
-            {{range .Library}}<label><input type="checkbox" name="file" value="{{.Name}}"> {{.Name}} <span class="muted">({{printf "%.0f" .SizeMB}} MB)</span></label>
+            {{range .Library}}<label><input type="checkbox" name="file" value="{{.Name}}"> {{.Name}} <span class="muted">({{printf "%.0f" .SizeMB}} MB)</span>
+                <input type="text" class="title" name="title:{{.Name}}" value="{{.Title}}" data-suggestion="{{.Suggestion}}" placeholder="{{.Suggestion}}" maxlength="200" autocomplete="off" hidden></label>
             {{end}}
         </div>
         <input type="text" name="label" placeholder="Who is it for? (optional)" maxlength="80" autocomplete="off">
@@ -779,15 +811,23 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     </form>
     <script>
         var rows = Array.prototype.slice.call(document.querySelectorAll('#files label'));
+        function syncTitle(row) {
+            var boxes = row.querySelectorAll('input');
+            boxes[1].hidden = !boxes[0].checked;
+        }
+        rows.forEach(function (row) {
+            syncTitle(row);
+            row.querySelector('input').addEventListener('change', function () { syncTitle(row); });
+        });
         document.getElementById('filter').addEventListener('input', function () {
             var q = this.value.toLowerCase();
             rows.forEach(function (row) { row.hidden = row.textContent.toLowerCase().indexOf(q) === -1; });
         });
         document.getElementById('select-shown').addEventListener('click', function () {
-            rows.forEach(function (row) { if (!row.hidden) row.querySelector('input').checked = true; });
+            rows.forEach(function (row) { if (!row.hidden) { row.querySelector('input').checked = true; syncTitle(row); } });
         });
         document.getElementById('clear').addEventListener('click', function () {
-            rows.forEach(function (row) { row.querySelector('input').checked = false; });
+            rows.forEach(function (row) { row.querySelector('input').checked = false; syncTitle(row); });
         });
     </script>
     {{else}}

@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -107,7 +106,7 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 
 	switch {
 	case len(parts) == 1:
-		s.renderPlayer(w, fullPath, name, "/"+token+"/", base+"/file"+fileExt(name), func(height int) string {
+		s.renderPlayer(w, fullPath, name, s.auth.TitleFor(name), "/"+token+"/", base+"/file"+fileExt(name), func(height int) string {
 			return base + "/" + strconv.Itoa(height) + "/index.m3u8"
 		})
 	case len(parts) == 2 && parts[1] == "file"+fileExt(name):
@@ -139,7 +138,7 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 // fileExt is the extension of a library path, as it appears in .../file.<ext>.
 func fileExt(name string) string { return filepath.Ext(name) }
 
-// listOpaque renders the list of a new-style pass: base names only, and
+// listOpaque renders the list of a new-style pass: titles only, and
 // addresses made of the pass and each file's hash.
 func (s *VideoServer) listOpaque(w http.ResponseWriter, g Grant, base string) {
 	type item struct{ hash, name string }
@@ -160,7 +159,7 @@ func (s *VideoServer) listOpaque(w http.ResponseWriter, g Grant, base string) {
 			size = float64(fi.Size()) / 1024.0 / 1024.0
 		}
 		entries = append(entries, listEntry{
-			Title:  path.Base(it.name),
+			Title:  s.auth.TitleFor(it.name),
 			Watch:  base + "/" + it.hash,
 			Direct: base + "/" + it.hash + "/file" + fileExt(it.name),
 			SizeMB: size,

@@ -10,7 +10,7 @@ A lightweight, high-performance HTTP video streaming server written in Go. Strea
 - **Web File Browser**: Built-in HTML interface to browse available videos
 - **High Performance**: Concurrent streaming with efficient 1MB chunked delivery
 - **Security**: Directory traversal protection
-- **Single Binary**: Go standard library plus an embedded pure-Go SQLite for passes; nothing to install alongside it
+- **Single Binary**: Go standard library plus an embedded pure-Go SQLite for passes and [rls](https://github.com/moistari/rls) (MIT) for titles; nothing to install alongside it
 - **Cross-Platform**: Linux, Windows, macOS support
 - **Production Ready**: Comprehensive test suite with CI/CD validation
 
@@ -133,6 +133,12 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 3. The holder sees only those files. Each file has a random 12-character `video_hash`, stored with the pass, and no folder or file name appears in any address. Everything else under `/<pass>/` answers a bare 404.
 4. Every file also has a direct link, `/<pass>/<video_hash>/file.<ext>` (`<ext>` is the source file's own extension), which can be pasted into VLC or mpv as it is. Transcodes are served at `/<pass>/<video_hash>/<height>/index.m3u8`.
 5. Revoke a pass from the same page to cut it off early.
+
+#### Titles
+
+Holders of a new-style pass see a title for each file, never its file name, extension, folder or release tags, on the list, the player heading and the browser tab. The suggestion comes from the built-in `rls` parser, using only the title, year, season, episode and episode title: `Tenet (2020)`, `The Bear · S02E07 · Forks`, `Sousou no Frieren · E12`. A leading `www.name.tld -` is dropped first, and a name the parser cannot read falls back to the file name without its extension.
+
+On the admin page, ticking a file reveals a text field already filled with the suggestion. Type to replace it; clear it to restore the suggestion. Titles are kept per file, not per pass, and only when they differ from the suggestion (at most 200 characters), so a typed title applies to every pass that includes the file and survives restarts. The admin page and passes made before opaque addresses keep showing real file names.
 
 Passes made before opaque addresses existed keep working on their original `/<file>?watch=1&pass=...` addresses until they expire. A new pass is refused on those addresses. The request log writes `/<pass>/...` in place of the token. A top-level library entry named with exactly 32 lower-case hex characters is shadowed by the pass routes.
 
