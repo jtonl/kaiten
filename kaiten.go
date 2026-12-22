@@ -662,8 +662,10 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="` + assetsPrefix + `video-js.min.css">
     <style>` + libraryStyle + `
-        .player-box { max-width: 1100px; }
-        .video-js { background-color: var(--player); color: var(--on-accent); font-family: inherit; }
+        html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--player); }
+        /* The player is the page: it covers the window exactly, and Video.js letterboxes the picture inside it. */
+        .video-js { position: fixed; top: 0; left: 0; width: 100%; height: 100vh; height: 100dvh; background-color: var(--player); color: var(--on-accent); font-family: inherit; }
+        .video-js:focus { outline: none; }
         .video-js .vjs-control-bar { background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0)); }
         .video-js .vjs-play-progress, .video-js .vjs-volume-level { background-color: var(--accent); }
         .video-js .vjs-play-progress:before { color: var(--accent); }
@@ -677,11 +679,32 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         .video-js .vjs-menu li.vjs-selected, .video-js .vjs-menu li.vjs-selected:focus, .video-js .vjs-menu li.vjs-selected:hover { background-color: var(--accent); color: var(--bg); }
         .video-js .vjs-big-play-button { background-color: var(--fill); border: 2px solid var(--accent); color: var(--on-accent); border-radius: 0.3em; }
         .video-js:hover .vjs-big-play-button, .video-js .vjs-big-play-button:focus { background-color: var(--accent); border-color: var(--accent-hover); color: var(--bg); }
-        .video-js .vjs-modal-dialog, .video-js .vjs-text-track-display { background: rgba(0, 0, 0, 0.8); }
-        .vjs-quality-button .vjs-icon-placeholder { font-size: 1.1em; line-height: 2.7; font-weight: bold; }
+        .video-js .vjs-modal-dialog { background: rgba(0, 0, 0, 0.8); }
+        /* Wide enough for its longest label ("Original"), which a fixed 4em button let run under the next control. */
+        .video-js .vjs-quality-button { width: auto; min-width: 4em; }
+        .video-js .vjs-quality-button .vjs-menu-button { width: 100%; padding: 0 0.8em; }
+        .vjs-quality-button .vjs-icon-placeholder { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 1.1em; line-height: 1; font-weight: bold; white-space: nowrap; }
         .vjs-quality-button .vjs-menu { width: 9em; left: -3em; }
         /* Stops a double tap from zooming the page, so it can mean "skip". */
         .video-js { touch-action: manipulation; }
+        .player-top {
+            position: absolute; top: 0; left: 0; right: 0; z-index: 3;
+            display: flex; align-items: center; gap: 4px; padding: 8px 12px 28px;
+            background: linear-gradient(to bottom, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0));
+            color: var(--on-accent); opacity: 1; transition: opacity 0.1s;
+        }
+        /* Same state and timing as Video.js's own control bar. */
+        .video-js.vjs-has-started.vjs-user-inactive.vjs-playing .player-top { opacity: 0; transition: opacity 1s; pointer-events: none; }
+        .player-top a.player-back, .player-top a.player-back:hover { color: var(--on-accent); text-decoration: none; font-size: 28px; line-height: 1; padding: 4px 10px; flex: none; }
+        .player-top .player-title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 18px; font-weight: 600; color: var(--on-accent); text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .player-top .direct-toggle { flex: none; background: transparent; border: 0; color: var(--on-accent); padding: 8px 10px; line-height: 0; border-radius: 8px; }
+        .player-top .direct-toggle:hover { background: rgba(255, 255, 255, 0.15); }
+        .player-top .direct-toggle svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+        .direct-panel { position: absolute; top: 56px; left: 12px; right: 12px; z-index: 4; display: flex; gap: 8px; align-items: center; max-width: 640px; margin-left: auto; padding: 8px; background: rgba(18, 23, 34, 0.95); border: 1px solid var(--border); border-radius: 8px; }
+        .direct-panel[hidden] { display: none; }
+        .direct-panel .link { flex: 1 1 auto; min-width: 0; font-size: 13px; }
+        .direct-panel button { flex: none; }
+        .player-notice { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 3; max-width: min(90%, 32em); margin: 0; padding: 12px 16px; border-radius: 8px; background: rgba(0, 0, 0, 0.85); text-align: center; }
         .skip-flash {
             position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
             padding: 10px 16px; border-radius: 24px; background: rgba(0, 0, 0, 0.6);
@@ -701,14 +724,19 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
     </style>
 </head>
 <body>
-    <p><a href="{{.Back}}">All videos</a></p>
-    <h1>{{.Title}}</h1>
-    <div class="player-box">
-        <video id="player" class="video-js vjs-big-play-centered" controls playsinline preload="metadata"></video>
+    <video id="player" class="video-js vjs-big-play-centered" controls playsinline preload="metadata"></video>
+    <div id="player-overlays">
+        <div class="player-top">
+            <a class="player-back" href="{{.Back}}" aria-label="All videos">&#8249;</a>
+            <span class="player-title">{{.Title}}</span>
+            <button type="button" class="direct-toggle" aria-label="Direct link" title="Direct link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3A5 5 0 0 0 11 21.07l1.5-1.5"/></svg></button>
+        </div>
+        <div class="direct-panel" hidden>
+            <span class="link" id="direct"></span>
+            <button type="button" class="direct-copy">Copy</button>
+        </div>
+        <p id="unplayable" class="error player-notice" hidden>This browser cannot play this file. Open the direct link in VLC or mpv instead.</p>
     </div>
-    <p id="unplayable" class="error" hidden>This browser cannot play this file. Open the direct link in VLC or mpv instead.</p>
-    <p class="note">Direct link</p>
-    <p><span class="link" id="direct"></span></p>
     <script src="` + assetsPrefix + `video.min.js"></script>
     <script>
         var sources = {{.Sources}};
@@ -716,6 +744,8 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         document.getElementById('direct').textContent = new URL(sources[0].src, location.href).href;
 
         var skipSeconds = 10;
+
+        var overlaySelector = '.player-top, .direct-panel';
 
         function skip(seconds) {
             var duration = player.duration();
@@ -728,6 +758,8 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         // ones are kept here alongside the two skips.
         function hotkeys(event) {
             if (event.ctrlKey || event.metaKey || event.altKey) return;
+            // Space on a button or link in the top bar presses it.
+            if (event.key === ' ' && event.target.closest && event.target.closest(overlaySelector)) return;
             switch (event.key) {
             case 'ArrowLeft': case 'j': case 'J': skip(-skipSeconds); break;
             case 'ArrowRight': case 'l': case 'L': skip(skipSeconds); break;
@@ -740,12 +772,47 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         }
 
         var player = videojs('player', {
-            fluid: true,
             autoplay: true,
             playbackRates: [0.5, 1, 1.25, 1.5, 2],
             controlBar: { skipButtons: { backward: skipSeconds, forward: skipSeconds } },
             userActions: { hotkeys: hotkeys },
             html5: { vhs: { overrideNative: !videojs.browser.IS_SAFARI } }
+        });
+
+        // The top bar, the direct link and the notice live inside the player
+        // element, so they are also there in true fullscreen.
+        var overlays = document.getElementById('player-overlays');
+        while (overlays.firstChild) player.el().appendChild(overlays.firstChild);
+        overlays.remove();
+        player.ready(function () { player.el().focus({ preventScroll: true }); });
+
+        var directPanel = player.el().querySelector('.direct-panel');
+        var directToggle = player.el().querySelector('.direct-toggle');
+        function showDirect(show) {
+            directPanel.hidden = !show;
+            directToggle.setAttribute('aria-expanded', show ? 'true' : 'false');
+        }
+        directToggle.addEventListener('click', function () { showDirect(directPanel.hidden); });
+        document.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && !directPanel.hidden) showDirect(false);
+        });
+        player.el().querySelector('.direct-copy').addEventListener('click', function (event) {
+            var button = event.currentTarget;
+            var address = document.getElementById('direct').textContent;
+            var done = function () {
+                button.textContent = 'Copied';
+                setTimeout(function () { button.textContent = 'Copy'; }, 1500);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(address).then(done, function () {});
+            } else {
+                var range = document.createRange();
+                range.selectNodeContents(document.getElementById('direct'));
+                var selection = getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                if (document.execCommand('copy')) done();
+            }
         });
 
         // Double tap the left or right third of the picture to skip, as on a phone's video apps.
@@ -767,7 +834,7 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
 
         var lastTap = { time: 0, side: 0 };
         player.el().addEventListener('touchend', function (event) {
-            if (event.target.closest('.vjs-control-bar, .vjs-menu, .vjs-big-play-button')) return;
+            if (event.target.closest('.vjs-control-bar, .vjs-menu, .vjs-big-play-button, ' + overlaySelector)) return;
             var box = player.el().getBoundingClientRect();
             var x = (event.changedTouches[0].clientX - box.left) / box.width;
             var side = x < 0.35 ? -1 : x > 0.65 ? 1 : 0;

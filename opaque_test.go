@@ -161,9 +161,10 @@ func TestOpaqueRoutes(t *testing.T) {
 			t.Errorf("player page contains %q", leak)
 		}
 	}
-	if !strings.Contains(body, `<a href="`+P+`/">All videos</a>`) {
+	if !strings.Contains(body, `<a class="player-back" href="`+P+`/"`) {
 		t.Error("the back link should return to the pass's list")
 	}
+	checkPlayerChrome(t, body, "ep 1")
 
 	// Original file, with and without a range.
 	rec = do(server, http.MethodGet, P+"/"+ep+"/file.mkv", nil)
