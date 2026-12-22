@@ -679,8 +679,11 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         .video-js .vjs-menu li.vjs-selected, .video-js .vjs-menu li.vjs-selected:focus, .video-js .vjs-menu li.vjs-selected:hover { background-color: var(--accent); color: var(--bg); }
         .video-js .vjs-big-play-button { background-color: var(--fill); border: 2px solid var(--accent); color: var(--on-accent); border-radius: 0.3em; }
         .video-js:hover .vjs-big-play-button, .video-js .vjs-big-play-button:focus { background-color: var(--accent); border-color: var(--accent-hover); color: var(--bg); }
-        .video-js .vjs-modal-dialog, .video-js .vjs-text-track-display { background: rgba(0, 0, 0, 0.8); }
-        .vjs-quality-button .vjs-icon-placeholder { font-size: 1.1em; line-height: 2.7; font-weight: bold; }
+        .video-js .vjs-modal-dialog { background: rgba(0, 0, 0, 0.8); }
+        /* Wide enough for its longest label ("Original"), which a fixed 4em button let run under the next control. */
+        .video-js .vjs-quality-button { width: auto; min-width: 4em; }
+        .video-js .vjs-quality-button .vjs-menu-button { width: 100%; padding: 0 0.8em; }
+        .vjs-quality-button .vjs-icon-placeholder { display: flex; align-items: center; justify-content: center; height: 100%; font-size: 1.1em; line-height: 1; font-weight: bold; white-space: nowrap; }
         .vjs-quality-button .vjs-menu { width: 9em; left: -3em; }
         /* Stops a double tap from zooming the page, so it can mean "skip". */
         .video-js { touch-action: manipulation; }
