@@ -33,6 +33,7 @@ const (
 type Pass struct {
 	ID         int64
 	Label      string
+	Files      []string // library paths the pass can open
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	RevokedAt  *time.Time
@@ -62,6 +63,7 @@ type Auth struct {
 	adminPassword string
 	now           func() time.Time
 	failDelay     time.Duration
+	library       func() []FileInfo // videos a pass can be scoped to
 
 	mu       sync.Mutex
 	sessions map[string]adminSession
@@ -69,12 +71,26 @@ type Auth struct {
 
 type ctxKey int
 
-const passTokenKey ctxKey = iota
+const grantKey ctxKey = iota
+
+// Grant is what a usable pass allows: its files, until it expires.
+type Grant struct {
+	Token   string
+	Expires time.Time
+	Files   map[string]bool
+}
+
+// grantFrom returns the grant the request was authorised with. There is none
+// for an admin session or when access control is off; both see the whole library.
+func grantFrom(ctx context.Context) (Grant, bool) {
+	g, ok := ctx.Value(grantKey).(Grant)
+	return g, ok
+}
 
 // passTokenFrom returns the pass token the request was authorised with, if any.
 func passTokenFrom(ctx context.Context) string {
-	t, _ := ctx.Value(passTokenKey).(string)
-	return t
+	g, _ := grantFrom(ctx)
+	return g.Token
 }
 
 // OpenAuth opens (creating if needed) the SQLite database at dbPath.
@@ -82,7 +98,7 @@ func OpenAuth(dbPath, adminPassword string) (*Auth, error) {
 	if adminPassword == "" {
 		return nil, errors.New("admin password is empty")
 	}
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +111,13 @@ func OpenAuth(dbPath, adminPassword string) (*Auth, error) {
 		revoked_at   INTEGER,
 		last_used_at INTEGER
 	)`)
+	if err == nil {
+		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS pass_files (
+			pass_id INTEGER NOT NULL REFERENCES passes(id) ON DELETE CASCADE,
+			path    TEXT    NOT NULL,
+			PRIMARY KEY (pass_id, path)
+		)`)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -123,43 +146,71 @@ func hashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// CreatePass mints a pass valid for passTTL from now and returns its token.
-func (a *Auth) CreatePass(label string) (string, Pass, error) {
+// CreatePass mints a pass for the given library paths, valid for passTTL from
+// now, and returns its token.
+func (a *Auth) CreatePass(label string, files []string) (string, Pass, error) {
+	if len(files) == 0 {
+		return "", Pass{}, errors.New("a pass needs at least one file")
+	}
 	token, err := randomToken()
 	if err != nil {
 		return "", Pass{}, err
 	}
 	now := a.now()
-	p := Pass{Label: label, CreatedAt: now, ExpiresAt: now.Add(passTTL)}
+	p := Pass{Label: label, Files: files, CreatedAt: now, ExpiresAt: now.Add(passTTL)}
 
-	// Drop passes that stopped working long enough ago to be of no interest.
-	if _, err := a.db.Exec(`DELETE FROM passes WHERE expires_at < ?`, now.Add(-passRetention).Unix()); err != nil {
+	tx, err := a.db.Begin()
+	if err != nil {
 		return "", Pass{}, err
 	}
-	res, err := a.db.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+	defer tx.Rollback()
+
+	// Drop passes that stopped working long enough ago to be of no interest.
+	if _, err := tx.Exec(`DELETE FROM passes WHERE expires_at < ?`, now.Add(-passRetention).Unix()); err != nil {
+		return "", Pass{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?)`,
 		hashToken(token), label, p.CreatedAt.Unix(), p.ExpiresAt.Unix())
 	if err != nil {
 		return "", Pass{}, err
 	}
 	p.ID, _ = res.LastInsertId()
-	return token, p, nil
+	for _, f := range files {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO pass_files (pass_id, path) VALUES (?, ?)`, p.ID, f); err != nil {
+			return "", Pass{}, err
+		}
+	}
+	return token, p, tx.Commit()
 }
 
-// CheckPass returns the expiry of the pass for token if it is currently usable.
-func (a *Auth) CheckPass(token string) (time.Time, bool) {
+// CheckPass returns what the pass for token grants, if it is currently usable.
+func (a *Auth) CheckPass(token string) (Grant, bool) {
 	if token == "" {
-		return time.Time{}, false
+		return Grant{}, false
 	}
 	now := a.now().Unix()
 	var id, expires int64
 	err := a.db.QueryRow(`SELECT id, expires_at FROM passes WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?`,
 		hashToken(token), now).Scan(&id, &expires)
 	if err != nil {
-		return time.Time{}, false
+		return Grant{}, false
+	}
+	g := Grant{Token: token, Expires: time.Unix(expires, 0), Files: make(map[string]bool)}
+	rows, err := a.db.Query(`SELECT path FROM pass_files WHERE pass_id = ?`, id)
+	if err != nil {
+		return Grant{}, false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			return Grant{}, false
+		}
+		g.Files[f] = true
 	}
 	// A seeking player sends many requests; record use at most once a minute.
 	a.db.Exec(`UPDATE passes SET last_used_at = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)`, now, id, now-60)
-	return time.Unix(expires, 0), true
+	return g, true
 }
 
 // RevokePass stops a pass from working. Revoking twice keeps the first time.
@@ -195,7 +246,28 @@ func (a *Auth) ListPasses() ([]Pass, error) {
 		}
 		passes = append(passes, p)
 	}
-	return passes, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	fileRows, err := a.db.Query(`SELECT pass_id, path FROM pass_files ORDER BY path`)
+	if err != nil {
+		return nil, err
+	}
+	defer fileRows.Close()
+	byPass := make(map[int64][]string)
+	for fileRows.Next() {
+		var id int64
+		var f string
+		if err := fileRows.Scan(&id, &f); err != nil {
+			return nil, err
+		}
+		byPass[id] = append(byPass[id], f)
+	}
+	for i := range passes {
+		passes[i].Files = byPass[passes[i].ID]
+	}
+	return passes, fileRows.Err()
 }
 
 // requestIsHTTPS reports whether the client reached us over TLS, directly or
@@ -241,19 +313,26 @@ func (a *Auth) Require(next http.HandlerFunc) http.HandlerFunc {
 				token = c.Value
 			}
 		}
-		if expires, ok := a.CheckPass(token); ok {
+		if g, ok := a.CheckPass(token); ok {
+			// The listing is open to any pass and shows only its files.
+			// Anything else has to be one of them; the rest do not exist
+			// as far as this pass is concerned.
+			if r.URL.Path != "/" && !g.Files[libraryPath(r.URL.Path)] {
+				http.Error(w, "File not found", http.StatusNotFound)
+				return
+			}
 			if fromQuery {
 				http.SetCookie(w, &http.Cookie{
 					Name:     passCookie,
 					Value:    token,
 					Path:     "/",
-					Expires:  expires,
+					Expires:  g.Expires,
 					HttpOnly: true,
 					Secure:   requestIsHTTPS(r),
 					SameSite: http.SameSiteLaxMode,
 				})
 			}
-			next(w, r.WithContext(context.WithValue(r.Context(), passTokenKey, token)))
+			next(w, r.WithContext(context.WithValue(r.Context(), grantKey, g)))
 			return
 		}
 		if _, ok := a.adminSessionFor(r); ok {
@@ -281,11 +360,12 @@ type adminView struct {
 	CSRF    string
 	Now     time.Time
 	Passes  []Pass
+	Library []FileInfo
 	NewLink string
 	Error   string
 }
 
-func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink string) {
+func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink, errMsg string) {
 	passes, err := a.ListPasses()
 	if err != nil {
 		http.Error(w, "Error reading passes", http.StatusInternalServerError)
@@ -293,7 +373,14 @@ func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink string
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	adminTmpl.Execute(w, adminView{CSRF: s.csrf, Now: a.now(), Passes: passes, NewLink: newLink})
+	var library []FileInfo
+	if a.library != nil {
+		library = a.library()
+	}
+	if errMsg != "" {
+		w.WriteHeader(http.StatusBadRequest)
+	}
+	adminTmpl.Execute(w, adminView{CSRF: s.csrf, Now: a.now(), Passes: passes, Library: library, NewLink: newLink, Error: errMsg})
 }
 
 func renderLogin(w http.ResponseWriter, status int, failed bool) {
@@ -309,7 +396,7 @@ func (a *Auth) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		renderLogin(w, http.StatusOK, false)
 		return
 	}
-	a.renderAdmin(w, s, "")
+	a.renderAdmin(w, s, "", "")
 }
 
 func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -384,7 +471,27 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 	if len(label) > 80 {
 		label = label[:80]
 	}
-	token, _, err := a.CreatePass(label)
+	// Keep only paths that are in the library right now, so a pass cannot
+	// be scoped to something outside it.
+	inLibrary := make(map[string]bool)
+	if a.library != nil {
+		for _, f := range a.library() {
+			inLibrary[f.Name] = true
+		}
+	}
+	var files []string
+	for _, f := range r.Form["file"] {
+		if inLibrary[f] {
+			files = append(files, f)
+			delete(inLibrary, f)
+		}
+	}
+	if len(files) == 0 {
+		a.renderAdmin(w, s, "", "Select at least one file for the pass.")
+		return
+	}
+
+	token, _, err := a.CreatePass(label, files)
 	if err != nil {
 		http.Error(w, "Error creating pass", http.StatusInternalServerError)
 		return
@@ -393,9 +500,14 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 	if requestIsHTTPS(r) {
 		scheme = "https"
 	}
+	// A single-file pass opens straight in the player.
+	target := "/?"
+	if len(files) == 1 {
+		target = libraryURL(files[0]) + "?watch=1&"
+	}
 	// Rendered directly rather than after a redirect: this response is the
 	// only place the token ever appears.
-	a.renderAdmin(w, s, scheme+"://"+r.Host+"/?"+passParam+"="+token)
+	a.renderAdmin(w, s, scheme+"://"+r.Host+target+passParam+"="+token, "")
 }
 
 func (a *Auth) handleRevoke(w http.ResponseWriter, r *http.Request, _ adminSession) {
@@ -432,6 +544,10 @@ const pageStyle = `
         .muted { color: #666; }
         .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
         .active { color: #1a7f37; } .expired, .revoked { color: #888; }
+        .files { max-height: 320px; overflow-y: auto; border: 1px solid #ddd; padding: 8px 12px; margin: 10px 0; max-width: 900px; }
+        .files label { display: block; padding: 3px 0; font-size: 14px; }
+        .files label[hidden] { display: none; }
+        details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
         form.inline { display: inline; }`
 
 var gateTmpl = template.Must(template.New("gate").Parse(`<!DOCTYPE html>
@@ -489,17 +605,43 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     <p>New pass link. It is shown only this once:</p>
     <p><span class="link" id="new-link">{{.NewLink}}</span></p>
     {{end}}
+    {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+    {{if .Library}}
     <form method="post" action="/admin/passes">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="text" id="filter" placeholder="Filter files" autocomplete="off">
+        <button type="button" id="select-shown">Select shown</button>
+        <button type="button" id="clear">Clear</button>
+        <div class="files" id="files">
+            {{range .Library}}<label><input type="checkbox" name="file" value="{{.Name}}"> {{.Name}} <span class="muted">({{printf "%.0f" .SizeMB}} MB)</span></label>
+            {{end}}
+        </div>
         <input type="text" name="label" placeholder="Who is it for? (optional)" maxlength="80" autocomplete="off">
         <button type="submit">Create 24-hour pass</button>
     </form>
+    <script>
+        var rows = Array.prototype.slice.call(document.querySelectorAll('#files label'));
+        document.getElementById('filter').addEventListener('input', function () {
+            var q = this.value.toLowerCase();
+            rows.forEach(function (row) { row.hidden = row.textContent.toLowerCase().indexOf(q) === -1; });
+        });
+        document.getElementById('select-shown').addEventListener('click', function () {
+            rows.forEach(function (row) { if (!row.hidden) row.querySelector('input').checked = true; });
+        });
+        document.getElementById('clear').addEventListener('click', function () {
+            rows.forEach(function (row) { row.querySelector('input').checked = false; });
+        });
+    </script>
+    {{else}}
+    <p class="muted">The library has no videos to make a pass for.</p>
+    {{end}}
     {{if .Passes}}
     <table>
-        <tr><th>Label</th><th>Status</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr>
+        <tr><th>Label</th><th>Files</th><th>Status</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr>
         {{range .Passes}}{{$status := .Status $.Now}}
         <tr>
             <td>{{if .Label}}{{.Label}}{{else}}<span class="muted">(no label)</span>{{end}}</td>
+            <td>{{if eq (len .Files) 1}}{{index .Files 0}}{{else}}<details><summary>{{len .Files}} files</summary><ul>{{range .Files}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</td>
             <td class="{{$status}}">{{$status}}</td>
             <td>{{stamp .CreatedAt}}</td>
             <td>{{stamp .ExpiresAt}}</td>

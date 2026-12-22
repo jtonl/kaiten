@@ -8,10 +8,13 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -41,6 +44,7 @@ func (s *VideoServer) Handler() http.Handler {
 		mux.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
 		return mux
 	}
+	s.auth.library = s.videoFiles
 	mux.HandleFunc("/", s.loggingMiddleware(s.auth.Require(s.handleRequest)))
 	s.auth.Routes(mux, s.loggingMiddleware)
 	return mux
@@ -163,6 +167,11 @@ func (s *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if r.URL.Query().Has("watch") {
+		s.servePlayer(w, r)
+		return
+	}
+
 	// Get file info
 	fileSize := fileInfo.Size()
 	mimeType := mime.TypeByExtension(filepath.Ext(fullPath))
@@ -268,20 +277,29 @@ func (s *VideoServer) handleRangeRequest(w http.ResponseWriter, r *http.Request,
 	}
 }
 
-func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html")
+// libraryPath returns the slash-separated path of a request URL relative to
+// the library root, the form passes are scoped by.
+func libraryPath(urlPath string) string {
+	return strings.TrimPrefix(path.Clean("/"+urlPath), "/")
+}
 
-	// Get video files
-	videoExtensions := map[string]bool{
-		".mkv":  true,
-		".mp4":  true,
-		".avi":  true,
-		".mov":  true,
-		".wmv":  true,
-		".flv":  true,
-		".webm": true,
-	}
+// libraryURL returns the escaped URL path that serves a library file.
+func libraryURL(name string) string {
+	return (&url.URL{Path: "/" + name}).EscapedPath()
+}
 
+var videoExtensions = map[string]bool{
+	".mkv":  true,
+	".mp4":  true,
+	".avi":  true,
+	".mov":  true,
+	".wmv":  true,
+	".flv":  true,
+	".webm": true,
+}
+
+// videoFiles returns every video in the library, sorted by path.
+func (s *VideoServer) videoFiles() []FileInfo {
 	var files []FileInfo
 	filepath.Walk(s.videoDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
@@ -291,59 +309,121 @@ func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 		ext := strings.ToLower(filepath.Ext(path))
 		if videoExtensions[ext] {
 			relPath, _ := filepath.Rel(s.videoDir, path)
+			name := filepath.ToSlash(relPath)
 			files = append(files, FileInfo{
-				Name:     relPath,
+				Name:     name,
+				URL:      libraryURL(name),
 				SizeMB:   float64(info.Size()) / 1024.0 / 1024.0,
 				FullPath: path,
 			})
 		}
 		return nil
 	})
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+	return files
+}
 
-	tmpl := `<!DOCTYPE html>
-<html>
-<head>
-    <title>Video Streaming Server</title>
-    <style>
+const libraryStyle = `
         body { font-family: Arial, sans-serif; margin: 40px; }
         h1 { color: #333; }
         .file-list { list-style: none; padding: 0; }
         .file-list li { margin: 10px 0; }
-        .file-list a { 
-            text-decoration: none; 
-            color: #007bff; 
-            font-size: 16px;
-        }
-        .file-list a:hover { text-decoration: underline; }
-        .video-file { font-weight: bold; }
-        .file-size { color: #666; font-size: 14px; }
-    </style>
+        a { text-decoration: none; color: #007bff; }
+        a:hover { text-decoration: underline; }
+        .video-file { font-weight: bold; font-size: 16px; }
+        .file-size, .note { color: #666; font-size: 14px; }
+        .direct { font-size: 14px; margin-left: 8px; }
+        video { width: 100%; max-width: 1100px; max-height: 75vh; background: #000; display: block; }
+        .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
+        .error { color: #b00020; }`
+
+var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
+<html>
+<head>
+    <title>kaiten</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>` + libraryStyle + `</style>
 </head>
 <body>
     <h1>Available Videos</h1>
     <ul class="file-list">
         {{range .Files}}
         <li>
-            <a href="/{{.Name}}{{if $.Pass}}?pass={{$.Pass}}{{end}}" class="video-file">{{.Name}}</a>
+            <a href="{{.URL}}?watch=1" class="video-file">{{.Name}}</a>
             <span class="file-size"> ({{printf "%.2f" .SizeMB}} MB)</span>
+            <a href="{{.URL}}{{if $.Pass}}?pass={{$.Pass}}{{end}}" class="direct">Direct link</a>
         </li>
         {{end}}
     </ul>
-    <p style="color: #666; font-size: 14px; margin-top: 30px;">
-        Copy the video URL and paste it into VLC: Media > Open Network Stream
+    <p class="note" style="margin-top: 30px;">
+        To use VLC instead, copy a direct link and paste it into Media > Open Network Stream
     </p>
 </body>
-</html>`
+</html>`))
 
-	t := template.Must(template.New("files").Parse(tmpl))
-	t.Execute(w, struct {
+func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html")
+
+	files := s.videoFiles()
+	if g, ok := grantFrom(r.Context()); ok {
+		allowed := files[:0:0]
+		for _, f := range files {
+			if g.Files[f.Name] {
+				allowed = append(allowed, f)
+			}
+		}
+		files = allowed
+	}
+
+	listTmpl.Execute(w, struct {
 		Files []FileInfo
 		Pass  string
 	}{files, passTokenFrom(r.Context())})
 }
 
+var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
+<html>
+<head>
+    <title>{{.Title}} - kaiten</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>` + libraryStyle + `</style>
+</head>
+<body>
+    <p><a href="/">All videos</a></p>
+    <h1>{{.Title}}</h1>
+    <video id="player" src="{{.Src}}" controls autoplay playsinline preload="metadata"></video>
+    <p id="unplayable" class="error" hidden>This browser cannot play this file. Open the direct link in VLC or mpv instead.</p>
+    <p class="note">Direct link</p>
+    <p><span class="link" id="direct"></span></p>
+    <script>
+        var player = document.getElementById('player');
+        document.getElementById('direct').textContent = player.src;
+        player.addEventListener('error', function () {
+            document.getElementById('unplayable').hidden = false;
+        });
+    </script>
+</body>
+</html>`))
+
+// servePlayer renders a page that plays the requested file in the browser.
+func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request) {
+	name := libraryPath(r.URL.Path)
+	src := libraryURL(name)
+	if token := passTokenFrom(r.Context()); token != "" {
+		// Carried in the URL as well as the cookie so the direct link shown
+		// on the page works when pasted into an external player.
+		src += "?" + passParam + "=" + token
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	playerTmpl.Execute(w, struct {
+		Title string
+		Src   string
+	}{path.Base(name), src})
+}
+
 type FileInfo struct {
-	Name     string
+	Name     string // path relative to the library root, slash-separated
+	URL      string // escaped URL path that serves the file
 	SizeMB   float64
 	FullPath string
 }
