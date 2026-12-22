@@ -386,18 +386,49 @@ func (s *VideoServer) videoFiles() []FileInfo {
 	return files
 }
 
-const libraryStyle = `
-        body { font-family: Arial, sans-serif; margin: 40px; }
-        h1 { color: #333; }
+const paletteStyle = `
+        :root {
+            color-scheme: dark;
+            --bg: #0B0E14;
+            --surface: #121722;
+            --raised: #1A2130;
+            --border: #273247;
+            --text: #E6EDF7;
+            --muted: #8C99AD;
+            --accent: #5AA2FF;
+            --accent-hover: #7DB6FF;
+            --on-accent: #FFFFFF;
+            --fill: #2563EB;
+            --success: #4CC38A;
+            --warning: #E5B454;
+            --danger: #F4736B;
+            --player: #000000;
+        }
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; margin: 40px; background: var(--bg); color: var(--text); line-height: 1.45; }
+        h1 { color: var(--text); }
+        a { text-decoration: none; color: var(--accent); }
+        a:hover { text-decoration: underline; color: var(--accent-hover); }
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        input[type=text], input[type=password] { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 15px; width: 280px; }
+        input::placeholder { color: var(--muted); opacity: 1; }
+        input[type=text]:focus, input[type=password]:focus { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 0; }
+        input[type=checkbox] { accent-color: var(--fill); }
+        button { background: var(--raised); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+        button:hover { background: var(--border); }
+        button[type=submit]:not([formaction]):not(.danger):not(.secondary) { background: var(--fill); border-color: var(--fill); color: var(--on-accent); }
+        button[type=submit]:not([formaction]):not(.danger):not(.secondary):hover { background: var(--fill); border-color: var(--accent); filter: brightness(1.12); }
+        .error { color: var(--danger); }
+        .muted, .file-size, .note { color: var(--muted); }
+        .link { font-family: monospace; font-size: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 8px; display: inline-block; word-break: break-all; }
+        ::selection { background: var(--fill); color: var(--on-accent); }`
+
+const libraryStyle = paletteStyle + `
         .file-list { list-style: none; padding: 0; }
         .file-list li { margin: 10px 0; }
-        a { text-decoration: none; color: #007bff; }
-        a:hover { text-decoration: underline; }
         .video-file { font-weight: bold; font-size: 16px; }
-        .file-size, .note { color: #666; font-size: 14px; }
+        .file-size, .note { font-size: 14px; }
         .direct { font-size: 14px; margin-left: 8px; }
-        .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
-        .error { color: #b00020; }
         @media (max-width: 600px) {
             body { margin: 12px; }
             h1 { font-size: 20px; overflow-wrap: anywhere; }
@@ -409,6 +440,7 @@ var listTmpl = template.Must(template.New("files").Parse(`<!DOCTYPE html>
 <html>
 <head>
     <title>kaiten</title>
+    <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>` + libraryStyle + `</style>
 </head>
@@ -555,10 +587,26 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
 <html>
 <head>
     <title>{{.Title}} - kaiten</title>
+    <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="` + assetsPrefix + `video-js.min.css">
     <style>` + libraryStyle + `
         .player-box { max-width: 1100px; }
+        .video-js { background-color: var(--player); color: var(--on-accent); font-family: inherit; }
+        .video-js .vjs-control-bar { background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0)); }
+        .video-js .vjs-play-progress, .video-js .vjs-volume-level { background-color: var(--accent); }
+        .video-js .vjs-play-progress:before { color: var(--accent); }
+        .video-js .vjs-load-progress, .video-js .vjs-load-progress div { background: rgba(255, 255, 255, 0.25); }
+        .video-js .vjs-progress-holder, .video-js .vjs-volume-bar { background-color: rgba(255, 255, 255, 0.22); }
+        .video-js .vjs-slider { background-color: rgba(255, 255, 255, 0.22); }
+        .video-js .vjs-control:hover, .video-js .vjs-control:focus { color: var(--accent-hover); text-shadow: none; }
+        .video-js .vjs-menu-button-popup .vjs-menu .vjs-menu-content { background-color: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
+        .video-js .vjs-menu li { color: var(--text); }
+        .video-js .vjs-menu li:focus, .video-js .vjs-menu li:hover { background-color: var(--raised); color: var(--text); }
+        .video-js .vjs-menu li.vjs-selected, .video-js .vjs-menu li.vjs-selected:focus, .video-js .vjs-menu li.vjs-selected:hover { background-color: var(--accent); color: var(--bg); }
+        .video-js .vjs-big-play-button { background-color: var(--fill); border: 2px solid var(--accent); color: var(--on-accent); border-radius: 0.3em; }
+        .video-js:hover .vjs-big-play-button, .video-js .vjs-big-play-button:focus { background-color: var(--accent); border-color: var(--accent-hover); color: var(--bg); }
+        .video-js .vjs-modal-dialog, .video-js .vjs-text-track-display { background: rgba(0, 0, 0, 0.8); }
         .vjs-quality-button .vjs-icon-placeholder { font-size: 1.1em; line-height: 2.7; font-weight: bold; }
         .vjs-quality-button .vjs-menu { width: 9em; left: -3em; }
         /* Stops a double tap from zooming the page, so it can mean "skip". */
@@ -566,7 +614,7 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
         .skip-flash {
             position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
             padding: 10px 16px; border-radius: 24px; background: rgba(0, 0, 0, 0.6);
-            color: #fff; font-size: 18px; font-weight: bold; pointer-events: none;
+            color: var(--on-accent); font-size: 18px; font-weight: bold; pointer-events: none;
             opacity: 0; transition: opacity 0.25s;
         }
         .skip-flash.back { left: 8%; }

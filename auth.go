@@ -598,18 +598,18 @@ func (a *Auth) handleLogout(w http.ResponseWriter, r *http.Request, _ adminSessi
 	http.Redirect(w, r, "/admin", http.StatusSeeOther)
 }
 
-const pageStyle = `
-        body { font-family: Arial, sans-serif; margin: 40px; color: #222; }
-        h1 { color: #333; }
-        input[type=text], input[type=password] { padding: 6px 8px; font-size: 15px; width: 280px; }
-        button { padding: 6px 12px; font-size: 15px; cursor: pointer; }
-        table { border-collapse: collapse; margin-top: 20px; }
-        th, td { text-align: left; padding: 6px 16px 6px 0; border-bottom: 1px solid #ddd; font-size: 14px; }
-        .error { color: #b00020; }
-        .muted { color: #666; }
-        .link { font-family: monospace; font-size: 14px; background: #f3f3f3; padding: 8px; display: inline-block; word-break: break-all; }
-        .active { color: #1a7f37; } .expired, .revoked { color: #888; }
-        .files { max-height: 320px; overflow-y: auto; border: 1px solid #ddd; padding: 8px 12px; margin: 10px 0; max-width: 900px; }
+const pageStyle = paletteStyle + `
+        table { border-collapse: collapse; margin-top: 20px; background: var(--surface); }
+        th, td { text-align: left; padding: 8px 16px 8px 8px; border-bottom: 1px solid var(--border); font-size: 14px; }
+        th { color: var(--muted); font-weight: 500; }
+        .active, .ready { color: var(--success); }
+        .expired, .revoked { color: var(--muted); }
+        .queued, .running { color: var(--warning); }
+        .failed { color: var(--danger); }
+        .files { max-height: 320px; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 10px 0; max-width: 900px; }
+        button.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
+        button.danger:hover { background: var(--raised); }
+        details { color: var(--text); }
         .files label { display: block; padding: 3px 0; font-size: 14px; }
         .files label[hidden] { display: none; }
         details summary { cursor: pointer; } details ul { margin: 6px 0; padding-left: 18px; }
@@ -626,6 +626,7 @@ var gateTmpl = template.Must(template.New("gate").Parse(`<!DOCTYPE html>
 <html>
 <head>
     <title>kaiten</title>
+    <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>` + pageStyle + `</style>
 </head>
@@ -643,6 +644,7 @@ var loginTmpl = template.Must(template.New("login").Parse(`<!DOCTYPE html>
 <html>
 <head>
     <title>kaiten admin</title>
+    <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>` + pageStyle + `</style>
 </head>
@@ -668,6 +670,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
 <html>
 <head>
     <title>kaiten admin</title>
+    <meta name="color-scheme" content="dark">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>` + pageStyle + `</style>
 </head>
@@ -727,7 +730,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
             <td>{{if eq $status "active"}}<form class="inline" method="post" action="/admin/revoke">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="id" value="{{.ID}}">
-                <button type="submit">Revoke</button>
+                <button type="submit" class="danger">Revoke</button>
             </form>{{end}}</td>
         </tr>
         {{end}}
@@ -743,7 +746,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
         <tr>
             <td>{{.Name}}</td>
             <td>{{.Quality}}</td>
-            <td class="{{if eq .State "failed"}}error{{else}}muted{{end}}">{{.State}}{{if eq .State "running"}} {{.Percent}}%{{end}}{{if .Error}}: {{.Error}}{{end}}</td>
+            <td class="{{if eq .State "failed"}}error{{else if eq .State "queued"}}queued{{else if eq .State "running"}}running{{else}}muted{{end}}">{{.State}}{{if eq .State "running"}} {{.Percent}}%{{end}}{{if .Error}}: {{.Error}}{{end}}</td>
             <td></td>
             <td></td>
         </tr>
@@ -752,12 +755,12 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
         <tr>
             <td>{{.Name}}</td>
             <td>{{.Height}}p</td>
-            <td class="active">ready</td>
+            <td class="ready">ready</td>
             <td>{{printf "%.0f" .SizeMB}} MB</td>
             <td><form class="inline" method="post" action="/admin/prepared/delete">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}">
                 <input type="hidden" name="key" value="{{.Key}}">
-                <button type="submit">Delete</button>
+                <button type="submit" class="danger">Delete</button>
             </form></td>
         </tr>
         {{end}}
@@ -766,7 +769,7 @@ var adminTmpl = template.Must(template.New("admin").Funcs(template.FuncMap{
     <p style="margin-top: 30px;"><a href="/">Library</a></p>
     <form method="post" action="/admin/logout">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <button type="submit">Sign out</button>
+        <button type="submit" class="secondary">Sign out</button>
     </form>
 </body>
 </html>`))
