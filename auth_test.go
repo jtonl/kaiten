@@ -393,7 +393,7 @@ func TestPlayerPage(t *testing.T) {
 		t.Fatalf("player: expected an HTML page, got %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `<video id="player" src="/shows/ep%201.mkv?pass=`+token+`"`) {
+	if !strings.Contains(body, `{"label":"Original","src":"/shows/ep%201.mkv?pass=`+token+`","type":"video/webm"}`) {
 		t.Errorf("player should stream the file with the pass in its source:\n%s", body)
 	}
 	if strings.Contains(body, "episode-one") {

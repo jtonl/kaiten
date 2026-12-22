@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"embed"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
@@ -22,10 +24,31 @@ import (
 )
 
 type VideoServer struct {
-	port      string
-	videoDir  string
-	startTime time.Time
-	auth      *Auth // nil serves the library without access control
+	port       string
+	videoDir   string
+	startTime  time.Time
+	auth       *Auth       // nil serves the library without access control
+	transcoder *Transcoder // nil when ffmpeg is not installed
+}
+
+// Video.js (Apache-2.0, see assets/VIDEOJS-LICENSE), compiled in so the player
+// needs nothing from another host.
+//
+//go:embed assets/video.min.js assets/video-js.min.css
+var assets embed.FS
+
+const assetsPrefix = "/_kaiten/"
+
+func serveAsset(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(r.URL.Path, assetsPrefix)
+	data, err := assets.ReadFile("assets/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime.TypeByExtension(filepath.Ext(name)))
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Write(data)
 }
 
 func NewVideoServer(port, videoDir string) *VideoServer {
@@ -40,11 +63,14 @@ func NewVideoServer(port, videoDir string) *VideoServer {
 // access control is on.
 func (s *VideoServer) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc(assetsPrefix, serveAsset)
 	if s.auth == nil {
 		mux.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
 		return mux
 	}
 	s.auth.library = s.videoFiles
+	s.auth.transcoder = s.transcoder
+	s.auth.resolve = s.resolve
 	mux.HandleFunc("/", s.loggingMiddleware(s.auth.Require(s.handleRequest)))
 	s.auth.Routes(mux, s.loggingMiddleware)
 	return mux
@@ -168,7 +194,11 @@ func (s *VideoServer) handleRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.URL.Query().Has("watch") {
-		s.servePlayer(w, r)
+		s.servePlayer(w, r, fullPath)
+		return
+	}
+	if r.URL.Query().Has("hls") {
+		s.serveHLS(w, r, fullPath)
 		return
 	}
 
@@ -381,44 +411,244 @@ func (s *VideoServer) listFiles(w http.ResponseWriter, r *http.Request) {
 	}{files, passTokenFrom(r.Context())})
 }
 
+// resolve maps a library path to the file on disk, if it is a video there.
+func (s *VideoServer) resolve(name string) (string, bool) {
+	name = libraryPath(name)
+	full := filepath.Join(s.videoDir, filepath.FromSlash(name))
+	fi, err := os.Stat(full)
+	if err != nil || fi.IsDir() || !videoExtensions[strings.ToLower(filepath.Ext(full))] {
+		return "", false
+	}
+	return full, true
+}
+
+// withPass appends the request's pass, if it came with one, to a URL that
+// already has a query string or needs one started.
+func withPass(r *http.Request, u string) string {
+	token := passTokenFrom(r.Context())
+	if token == "" {
+		return u
+	}
+	sep := "?"
+	if strings.Contains(u, "?") {
+		sep = "&"
+	}
+	return u + sep + passParam + "=" + token
+}
+
+// serveHLS answers ?hls=<height> with a rendition's playlist and
+// ?hls=<height>&seg=<n> with one of its segments.
+func (s *VideoServer) serveHLS(w http.ResponseWriter, r *http.Request, fullPath string) {
+	if s.transcoder == nil {
+		http.Error(w, "Transcoding is not available", http.StatusNotFound)
+		return
+	}
+	height, _ := strconv.Atoi(r.URL.Query().Get("hls"))
+	q, ok := qualityByHeight(height)
+	info, err := s.transcoder.Probe(fullPath)
+	if err != nil {
+		http.Error(w, "Error reading file", http.StatusInternalServerError)
+		return
+	}
+	if !ok || q.Height > info.Height || info.Duration <= 0 {
+		http.Error(w, "Quality not available", http.StatusNotFound)
+		return
+	}
+	base := libraryURL(libraryPath(r.URL.Path)) + "?hls=" + strconv.Itoa(q.Height)
+
+	if !r.URL.Query().Has("seg") {
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "no-store")
+		io.WriteString(w, Playlist(info, func(i int) string {
+			return withPass(r, base+"&seg="+strconv.Itoa(i))
+		}))
+		return
+	}
+
+	i, err := strconv.Atoi(r.URL.Query().Get("seg"))
+	if err != nil {
+		http.Error(w, "Invalid segment", http.StatusBadRequest)
+		return
+	}
+	seg, err := s.transcoder.Segment(r.Context(), fullPath, info, q, i)
+	switch {
+	case err == nil:
+	case errors.Is(err, errNoSegment):
+		http.Error(w, "Segment not found", http.StatusNotFound)
+		return
+	case errors.Is(err, errBusy), errors.Is(err, errSlow):
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, "Transcoder is busy", http.StatusServiceUnavailable)
+		return
+	case errors.Is(err, context.Canceled):
+		return
+	default:
+		log.Printf("Error transcoding %s: %v", fullPath, err)
+		http.Error(w, "Error transcoding", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	http.ServeFile(w, r, seg)
+}
+
+// playerSource is one entry of the player's quality menu.
+type playerSource struct {
+	Label string `json:"label"`
+	Src   string `json:"src"`
+	Type  string `json:"type"`
+}
+
+// originalType is the MIME type the player is told the untouched file has.
+// Browsers refuse Matroska by name yet often play it, so it is offered as WebM.
+func originalType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4", ".m4v", ".mov":
+		return "video/mp4"
+	case ".webm", ".mkv":
+		return "video/webm"
+	}
+	if t := mime.TypeByExtension(filepath.Ext(name)); t != "" {
+		return t
+	}
+	return "application/octet-stream"
+}
+
 var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
 <html>
 <head>
     <title>{{.Title}} - kaiten</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>` + libraryStyle + `</style>
+    <link rel="stylesheet" href="` + assetsPrefix + `video-js.min.css">
+    <style>` + libraryStyle + `
+        .player-box { max-width: 1100px; }
+        .vjs-quality-button .vjs-icon-placeholder { font-size: 1.1em; line-height: 2.7; font-weight: bold; }
+        .vjs-quality-button .vjs-menu { width: 9em; left: -3em; }
+    </style>
 </head>
 <body>
     <p><a href="/">All videos</a></p>
     <h1>{{.Title}}</h1>
-    <video id="player" src="{{.Src}}" controls autoplay playsinline preload="metadata"></video>
+    <div class="player-box">
+        <video id="player" class="video-js vjs-big-play-centered" controls playsinline preload="metadata"></video>
+    </div>
     <p id="unplayable" class="error" hidden>This browser cannot play this file. Open the direct link in VLC or mpv instead.</p>
     <p class="note">Direct link</p>
     <p><span class="link" id="direct"></span></p>
+    <script src="` + assetsPrefix + `video.min.js"></script>
     <script>
-        var player = document.getElementById('player');
-        document.getElementById('direct').textContent = player.src;
-        player.addEventListener('error', function () {
-            document.getElementById('unplayable').hidden = false;
+        var sources = {{.Sources}};
+        var current = {{.Default}};
+        document.getElementById('direct').textContent = new URL(sources[0].src, location.href).href;
+
+        var player = videojs('player', {
+            fluid: true,
+            autoplay: true,
+            playbackRates: [0.5, 1, 1.25, 1.5, 2],
+            userActions: { hotkeys: true },
+            html5: { vhs: { overrideNative: !videojs.browser.IS_SAFARI } }
         });
+
+        function select(index, resumeAt) {
+            current = index;
+            var paused = player.paused() && player.hasStarted();
+            player.src({ src: sources[index].src, type: sources[index].type });
+            player.one('loadedmetadata', function () {
+                if (resumeAt > 0) player.currentTime(resumeAt);
+                if (!paused) {
+                    // Browsers may refuse to autoplay with sound; the big play button remains.
+                    var started = player.play();
+                    if (started && started.catch) started.catch(function () {});
+                }
+            });
+            var button = player.getChild('ControlBar').getChild('QualityButton');
+            if (button) button.refresh();
+        }
+
+        var MenuButton = videojs.getComponent('MenuButton');
+        var MenuItem = videojs.getComponent('MenuItem');
+
+        class QualityItem extends MenuItem {
+            constructor(player, options) {
+                super(player, { label: sources[options.index].label, selectable: true, selected: options.index === current });
+                this.index = options.index;
+            }
+            handleClick() {
+                if (this.index !== current) select(this.index, player.currentTime());
+            }
+        }
+
+        class QualityButton extends MenuButton {
+            constructor(player, options) {
+                super(player, options);
+                this.controlText('Quality');
+                this.refresh();
+            }
+            buildWrapperCSSClass() {
+                return 'vjs-quality-button ' + super.buildWrapperCSSClass();
+            }
+            createItems() {
+                return sources.map(function (source, index) {
+                    return new QualityItem(player, { index: index });
+                });
+            }
+            refresh() {
+                this.el().querySelector('.vjs-icon-placeholder').textContent = sources[current].label;
+                (this.items || []).forEach(function (item) { item.selected(item.index === current); });
+            }
+        }
+
+        videojs.registerComponent('QualityButton', QualityButton);
+        if (sources.length > 1) {
+            var bar = player.getChild('ControlBar');
+            bar.addChild('QualityButton', {}, bar.children().length - 1);
+        }
+
+        // The original is offered as it is on disk. When the browser cannot
+        // decode it, move to the best transcode rather than stop.
+        player.on('error', function () {
+            if (current === 0 && sources.length > 1) {
+                player.error(null);
+                select(1, player.currentTime());
+            } else {
+                document.getElementById('unplayable').hidden = false;
+            }
+        });
+
+        select(current, 0);
     </script>
 </body>
 </html>`))
 
 // servePlayer renders a page that plays the requested file in the browser.
-func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request) {
+func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request, fullPath string) {
 	name := libraryPath(r.URL.Path)
-	src := libraryURL(name)
-	if token := passTokenFrom(r.Context()); token != "" {
-		// Carried in the URL as well as the cookie so the direct link shown
-		// on the page works when pasted into an external player.
-		src += "?" + passParam + "=" + token
+	file := libraryURL(name)
+
+	// The pass rides in the URLs as well as the cookie so the direct link
+	// shown on the page works when pasted into an external player.
+	sources := []playerSource{{Label: "Original", Src: withPass(r, file), Type: originalType(name)}}
+	def := 0
+	if s.transcoder != nil {
+		if info, err := s.transcoder.Probe(fullPath); err == nil {
+			for _, q := range info.Qualities() {
+				sources = append(sources, playerSource{
+					Label: q.Label(),
+					Src:   withPass(r, file+"?hls="+strconv.Itoa(q.Height)),
+					Type:  "application/x-mpegURL",
+				})
+			}
+			if len(sources) > 1 && !info.BrowserPlayable(name) {
+				def = 1
+			}
+		}
 	}
+
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	playerTmpl.Execute(w, struct {
-		Title string
-		Src   string
-	}{path.Base(name), src})
+		Title   string
+		Sources []playerSource
+		Default int
+	}{path.Base(name), sources, def})
 }
 
 type FileInfo struct {
@@ -492,6 +722,22 @@ func main() {
 		server.auth = auth
 		fmt.Printf("Pass database: %s\n", dbPath)
 		fmt.Printf("Create passes at: http://0.0.0.0:%s/admin\n", port)
+	}
+
+	cacheDir := firstEnv("KAITEN_CACHE_DIR")
+	if cacheDir == "" {
+		cacheDir = "kaiten-cache"
+	}
+	maxTranscodes, err := strconv.Atoi(firstEnv("KAITEN_MAX_TRANSCODES"))
+	if err != nil || maxTranscodes < 1 {
+		maxTranscodes = 2
+	}
+	if transcoder, err := NewTranscoder(cacheDir, maxTranscodes); err != nil {
+		log.Printf("Transcoding is off, files are served as they are: %v", err)
+	} else {
+		defer transcoder.Close()
+		server.transcoder = transcoder
+		fmt.Printf("Transcode cache: %s\n", transcoder.cacheDir)
 	}
 
 	server.Start()

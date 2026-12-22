@@ -125,7 +125,19 @@ export KAITEN_DB=/path/to/kaiten.db   # optional, defaults to ./kaiten.db
 4. Every file also has a direct link carrying `?pass=...`, which can be pasted into VLC or mpv as it is.
 5. Revoke a pass from the same page to cut it off early.
 
-The web player is the browser's own `<video>` element and kaiten does not transcode, so it plays what the browser can decode: typically MP4 (H.264/AAC) and WebM everywhere, MKV in some browsers, and not AVI, WMV, FLV, HEVC or AC3/DTS audio. The player page says so when a file will not play and offers the direct link instead.
+### Web Player and Transcoding
+Each file plays at `/<file>?watch=1` in an embedded [Video.js](https://videojs.com/) player (Apache-2.0, compiled into the binary). When `ffmpeg` and `ffprobe` are on the `PATH`, its quality menu offers the original file plus 1080p, 720p and 480p, leaving out anything larger than the source.
+
+- **Original** streams the file untouched. Browsers play MP4 (H.264/AAC) and WebM, some play MKV, and none play AVI, WMV, FLV, HEVC or AC3/DTS audio. The player starts on a transcode for files a browser is unlikely to play and switches to one if the original fails.
+- **Transcoded qualities** are H.264/AAC HLS made by ffmpeg while you watch. Seeking restarts ffmpeg at the new position; ffmpeg stops a minute after the last request. HDR sources are tone-mapped when ffmpeg has the `zscale` filter.
+- **Prepared copies**: on `/admin`, tick files and press "Prepare 1080p" or "Prepare 720p" to transcode them in full ahead of time. Prepared copies are kept until deleted there; segments made while watching are removed after 24 hours.
+
+```bash
+export KAITEN_CACHE_DIR=/path/to/kaiten-cache   # optional, defaults to ./kaiten-cache
+export KAITEN_MAX_TRANSCODES=2                  # optional, viewers transcoding at once
+```
+
+Without ffmpeg, kaiten serves files as they are and the menu is not shown.
 
 kaiten refuses to start without `KAITEN_ADMIN_PASSWORD`. Set `KAITEN_NO_AUTH=1` to serve openly on a trusted network. `/health` is always open.
 
