@@ -124,6 +124,9 @@ export KAITEN_CACHE_DIR=/path/to/kaiten-cache
 
 # On-the-fly transcodes allowed at once (default 2)
 export KAITEN_MAX_TRANSCODES=2
+
+# Address clients should use; requests to any other Host are redirected to it
+export KAITEN_PUBLIC_URL=https://kaiten.example.com
 ```
 
 ## Development Notes

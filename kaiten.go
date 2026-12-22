@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ type VideoServer struct {
 	startTime  time.Time
 	auth       *Auth       // nil serves the library without access control
 	transcoder *Transcoder // nil when ffmpeg is not installed
+	publicURL  *url.URL    // where clients should reach kaiten; nil accepts any address
 }
 
 // Video.js (Apache-2.0, see assets/VIDEOJS-LICENSE), compiled in so the player
@@ -66,14 +68,45 @@ func (s *VideoServer) Handler() http.Handler {
 	mux.HandleFunc(assetsPrefix, serveAsset)
 	if s.auth == nil {
 		mux.HandleFunc("/", s.loggingMiddleware(s.handleRequest))
-		return mux
+		return s.redirectToPublicURL(mux)
 	}
 	s.auth.library = s.videoFiles
 	s.auth.transcoder = s.transcoder
 	s.auth.resolve = s.resolve
+	s.auth.publicURL = s.publicURL
 	mux.HandleFunc("/", s.loggingMiddleware(s.auth.Require(s.handleRequest)))
 	s.auth.Routes(mux, s.loggingMiddleware)
-	return mux
+	return s.redirectToPublicURL(mux)
+}
+
+// redirectToPublicURL sends requests that arrived at any other address, such
+// as the raw port beside a reverse proxy, to the public URL. Requests from
+// the machine itself and health checks are answered where they are.
+func (s *VideoServer) redirectToPublicURL(next http.Handler) http.Handler {
+	if s.publicURL == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.EqualFold(r.Host, s.publicURL.Host) || r.URL.Path == "/health" || fromLoopback(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target := *s.publicURL
+		target.Path = r.URL.Path
+		target.RawPath = r.URL.RawPath
+		target.RawQuery = r.URL.RawQuery
+		// Temporary and method-preserving, so a wrong setting is not cached by browsers.
+		http.Redirect(w, r, target.String(), http.StatusTemporaryRedirect)
+	})
+}
+
+func fromLoopback(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *VideoServer) Start() {
@@ -722,6 +755,15 @@ func main() {
 		server.auth = auth
 		fmt.Printf("Pass database: %s\n", dbPath)
 		fmt.Printf("Create passes at: http://0.0.0.0:%s/admin\n", port)
+	}
+
+	if raw := firstEnv("KAITEN_PUBLIC_URL"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			log.Fatalf("KAITEN_PUBLIC_URL must look like https://kaiten.example.com, got %q", raw)
+		}
+		server.publicURL = &url.URL{Scheme: u.Scheme, Host: u.Host}
+		fmt.Printf("Public URL: %s (requests to other addresses are redirected there)\n", server.publicURL)
 	}
 
 	cacheDir := firstEnv("KAITEN_CACHE_DIR")

@@ -110,6 +110,15 @@ export KAITEN_DIR=/path/to/videos
 
 The earlier `VS_PORT` and `VS_DIR` names still work when the `KAITEN_` ones are unset.
 
+### Behind a Reverse Proxy
+kaiten listens on every interface, so the port stays reachable beside a proxy that fronts it. Set the address clients are meant to use and kaiten redirects everything else there:
+
+```bash
+export KAITEN_PUBLIC_URL=https://kaiten.example.com
+```
+
+Requests whose `Host` is not that address get a 307 to the same path on it. Requests from the machine itself and `/health` are answered directly. Pass links on the admin page are built from this address.
+
 ### Access Passes
 The library is only served to requests that carry a pass. A pass opens the files chosen for it and works for 24 hours from the moment it is created.
 
