@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -523,5 +524,55 @@ func TestFirstEnv(t *testing.T) {
 	t.Setenv("KAITEN_PORT", "8002")
 	if got := firstEnv("KAITEN_PORT", "VS_PORT"); got != "8002" {
 		t.Errorf("expected KAITEN_PORT to win over VS_PORT, got %q", got)
+	}
+}
+
+func TestRedirectToPublicURL(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a b.mp4"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	server := NewVideoServer("0", dir)
+	public, _ := url.Parse("https://kaiten.example.com")
+	server.publicURL = public
+	handler := server.Handler()
+
+	serve := func(host, remote, target string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Host, req.RemoteAddr = host, remote
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := serve("box.example.net:32767", "203.0.113.9:5000", "/a%20b.mp4?watch=1&pass=abc")
+	if rec.Code != http.StatusTemporaryRedirect {
+		t.Fatalf("raw port: expected 307, got %d", rec.Code)
+	}
+	if got, want := rec.Header().Get("Location"), "https://kaiten.example.com/a%20b.mp4?watch=1&pass=abc"; got != want {
+		t.Errorf("redirect target: expected %s, got %s", want, got)
+	}
+	if strings.Contains(rec.Body.String(), "data") {
+		t.Error("redirect must not carry the file")
+	}
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		"public host":         serve("kaiten.example.com", "203.0.113.9:5000", "/a%20b.mp4"),
+		"public host, casing": serve("Kaiten.Example.com", "203.0.113.9:5000", "/a%20b.mp4"),
+		"loopback":            serve("localhost:32767", "127.0.0.1:5000", "/a%20b.mp4"),
+		"health on raw port":  serve("box.example.net:32767", "203.0.113.9:5000", "/health"),
+	} {
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: expected 200, got %d", name, rec.Code)
+		}
+	}
+
+	server.publicURL = nil
+	req := httptest.NewRequest(http.MethodGet, "/a%20b.mp4", nil)
+	req.Host = "anything:1"
+	rec = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("without a public URL every address is served, got %d", rec.Code)
 	}
 }

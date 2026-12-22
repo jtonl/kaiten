@@ -10,6 +10,7 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +67,7 @@ type Auth struct {
 	library       func() []FileInfo // videos a pass can be scoped to
 	transcoder    *Transcoder       // nil when ffmpeg is not installed
 	resolve       func(name string) (string, bool)
+	publicURL     *url.URL // base of pass links; nil uses the address of the request
 
 	mu       sync.Mutex
 	sessions map[string]adminSession
@@ -510,9 +512,12 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 		http.Error(w, "Error creating pass", http.StatusInternalServerError)
 		return
 	}
-	scheme := "http"
+	base := "http://" + r.Host
 	if requestIsHTTPS(r) {
-		scheme = "https"
+		base = "https://" + r.Host
+	}
+	if a.publicURL != nil {
+		base = a.publicURL.String()
 	}
 	// A single-file pass opens straight in the player.
 	target := "/?"
@@ -521,7 +526,7 @@ func (a *Auth) handleCreate(w http.ResponseWriter, r *http.Request, s adminSessi
 	}
 	// Rendered directly rather than after a redirect: this response is the
 	// only place the token ever appears.
-	a.renderAdmin(w, s, scheme+"://"+r.Host+target+passParam+"="+token, "")
+	a.renderAdmin(w, s, base+target+passParam+"="+token, "")
 }
 
 func (a *Auth) handleRevoke(w http.ResponseWriter, r *http.Request, _ adminSession) {
