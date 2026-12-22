@@ -51,6 +51,7 @@ go mod tidy
 ### CI/CD
 ```bash
 # GitHub Actions workflow runs on push/PR to master
+# Jobs run on the self-hosted krieg-kaiten runner (labels: self-hosted, krieg), which must have ffmpeg installed
 # Tests on Go 1.26 and the current stable release
 # Cross-platform builds available as artifacts
 ```

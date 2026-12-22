@@ -6,10 +6,13 @@ on:
     types: [opened, reopened, synchronize]
     paths:
       - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/**'
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, krieg]
     
     strategy:
       fail-fast: false
@@ -24,8 +27,8 @@ jobs:
       with:
         go-version: ${{ matrix.go-version }}
     
-    - name: Install ffmpeg
-      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+    - name: Check ffmpeg
+      run: ffmpeg -hide_banner -version | head -1 && ffprobe -hide_banner -version | head -1
 
     - name: Verify dependencies
       run: go mod verify
