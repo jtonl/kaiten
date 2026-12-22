@@ -70,7 +70,8 @@ type Auth struct {
 	library       func() []FileInfo // videos a pass can be scoped to
 	transcoder    *Transcoder       // nil when ffmpeg is not installed
 	resolve       func(name string) (string, bool)
-	publicURL     *url.URL // base of pass links; nil uses the address of the request
+	publicURL     *url.URL   // base of pass links; nil uses the address of the request
+	agy           *agyLookup // nil unless KAITEN_AGY is set
 
 	mu       sync.Mutex
 	sessions map[string]adminSession
@@ -479,11 +480,7 @@ func (a *Auth) renderAdmin(w http.ResponseWriter, s adminSession, newLink, errMs
 	var library []adminFile
 	if a.library != nil {
 		for _, f := range a.library() {
-			suggestion := SuggestTitle(f.Name)
-			title := suggestion
-			if t, ok := a.StoredTitle(f.Name); ok {
-				title = t
-			}
+			title, suggestion := a.titleAndSuggestion(f.Name)
 			library = append(library, adminFile{FileInfo: f, Title: title, Suggestion: suggestion})
 		}
 	}
