@@ -189,7 +189,7 @@ func TestHLSRespectsPassScope(t *testing.T) {
 	}
 	t.Cleanup(func() { auth.Close() })
 	server.auth = auth
-	token, _, _ := auth.CreatePass("", []string{"clip.mp4"})
+	token := createLegacyPass(t, auth, "", "clip.mp4")
 
 	if rec := do(server, http.MethodGet, "/clip.mp4?hls=480", nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("playlist without a pass: expected 401, got %d", rec.Code)

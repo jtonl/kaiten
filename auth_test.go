@@ -91,6 +91,29 @@ func adminLogin(t *testing.T, server *VideoServer) (*http.Cookie, string) {
 	return session, m[1]
 }
 
+// createLegacyPass inserts a pass the way the build before opaque addresses
+// did: old-style, with no video hashes.
+func createLegacyPass(t *testing.T, auth *Auth, label string, files ...string) string {
+	t.Helper()
+	token, err := randomToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := auth.now()
+	res, err := auth.db.Exec(`INSERT INTO passes (token_hash, label, created_at, expires_at) VALUES (?, ?, ?, ?)`,
+		hashToken(token), label, now.Unix(), now.Add(passTTL).Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := res.LastInsertId()
+	for _, f := range files {
+		if _, err := auth.db.Exec(`INSERT INTO pass_files (pass_id, path) VALUES (?, ?)`, id, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return token
+}
+
 func TestPassLifecycle(t *testing.T) {
 	server, now := newAuthServer(t)
 	auth := server.auth
@@ -180,10 +203,7 @@ func TestLibraryRequiresPass(t *testing.T) {
 
 func TestPassInURLServesPlayersAndBrowsers(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, err := server.auth.CreatePass("", []string{"film.mp4"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := createLegacyPass(t, server.auth, "", "film.mp4")
 
 	// A media player carries no cookie: the URL alone must work, with ranges.
 	req := httptest.NewRequest(http.MethodGet, "/film.mp4?pass="+token, nil)
@@ -219,7 +239,7 @@ func TestPassInURLServesPlayersAndBrowsers(t *testing.T) {
 
 func TestPassCookieSecureBehindHTTPSProxy(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, _ := server.auth.CreatePass("", []string{"film.mp4"})
+	token := createLegacyPass(t, server.auth, "", "film.mp4")
 
 	req := httptest.NewRequest(http.MethodGet, "/?pass="+token, nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -262,14 +282,14 @@ func TestAdminMintsAndRevokesPass(t *testing.T) {
 	if strings.Contains(body, "<b>guest</b>") {
 		t.Error("label should be escaped in the admin page")
 	}
-	m := regexp.MustCompile(`http://example\.com/\?pass=([0-9a-f]{32})`).FindStringSubmatch(body)
+	m := regexp.MustCompile(`http://example\.com/([0-9a-f]{32})/<`).FindStringSubmatch(body)
 	if m == nil {
 		t.Fatal("create pass: no pass link in the response")
 	}
 	token := m[1]
 
-	if rec := do(server, http.MethodGet, "/film.mp4?pass="+token, nil); rec.Code != http.StatusOK {
-		t.Fatalf("minted pass should open the library, got %d", rec.Code)
+	if rec := do(server, http.MethodGet, "/"+token+"/", nil); rec.Code != http.StatusOK {
+		t.Fatalf("minted pass should open its list, got %d", rec.Code)
 	}
 	if page := do(server, http.MethodGet, "/admin", nil, session); strings.Contains(page.Body.String(), token) {
 		t.Error("the pass token should not be shown again after creation")
@@ -283,7 +303,7 @@ func TestAdminMintsAndRevokesPass(t *testing.T) {
 	if rec := do(server, http.MethodPost, "/admin/revoke", id, session); rec.Code != http.StatusSeeOther {
 		t.Fatalf("revoke: expected 303, got %d", rec.Code)
 	}
-	if rec := do(server, http.MethodGet, "/film.mp4?pass="+token, nil); rec.Code != http.StatusUnauthorized {
+	if rec := do(server, http.MethodGet, "/"+token+"/", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("revoked pass should be refused, got %d", rec.Code)
 	}
 }
@@ -326,10 +346,7 @@ func TestNoAuthServesOpenly(t *testing.T) {
 
 func TestPassOnlyOpensItsFiles(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, err := server.auth.CreatePass("", []string{"film.mp4", "shows/ep 1.mkv"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := createLegacyPass(t, server.auth, "", "film.mp4", "shows/ep 1.mkv")
 	q := "?pass=" + token
 
 	for target, want := range map[string]string{
@@ -365,7 +382,7 @@ func TestPassOnlyOpensItsFiles(t *testing.T) {
 
 func TestListingShowsOnlyPassFiles(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, _ := server.auth.CreatePass("", []string{"shows/ep 1.mkv"})
+	token := createLegacyPass(t, server.auth, "", "shows/ep 1.mkv")
 
 	body := do(server, http.MethodGet, "/?pass="+token, nil).Body.String()
 	if !strings.Contains(body, "shows/ep 1.mkv") {
@@ -386,7 +403,7 @@ func TestListingShowsOnlyPassFiles(t *testing.T) {
 
 func TestPlayerPage(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, _ := server.auth.CreatePass("", []string{"shows/ep 1.mkv"})
+	token := createLegacyPass(t, server.auth, "", "shows/ep 1.mkv")
 
 	rec := do(server, http.MethodGet, "/shows/ep%201.mkv?watch=1&pass="+token, nil)
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
@@ -451,7 +468,7 @@ func TestAdminPassNeedsLibraryFiles(t *testing.T) {
 
 	// One file: the link opens the player for it.
 	rec := do(server, http.MethodPost, "/admin/passes", url.Values{"csrf": {csrf}, "file": {"shows/ep 1.mkv"}}, session)
-	if !regexp.MustCompile(`http://example\.com/shows/ep%201\.mkv\?watch=1&amp;pass=[0-9a-f]{32}`).MatchString(rec.Body.String()) {
+	if !regexp.MustCompile(`http://example\.com/[0-9a-f]{32}/[A-Za-z0-9_-]{12}<`).MatchString(rec.Body.String()) {
 		t.Errorf("single-file pass should link to the player:\n%s", rec.Body.String())
 	}
 	passes, _ := server.auth.ListPasses()

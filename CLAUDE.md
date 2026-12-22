@@ -141,7 +141,7 @@ export KAITEN_PUBLIC_URL=https://kaiten.example.com
 
 - Directory traversal protection implemented via `filepath.Abs()` prefix checking
 - Read-only server - no file upload or modification capabilities
-- Access control lives in auth.go: every route except /health needs a pass (`?pass=` or cookie) or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo); each pass is scoped to the library paths in `pass_files`, and `/<file>?watch=1` serves the HTML5 player page
+- Access control lives in auth.go: every route except /health needs a pass or an admin session; passes are stored hashed in SQLite via modernc.org/sqlite (pure Go, no cgo); each pass is scoped to the library paths in `pass_files`. New passes are opaque (`passes.opaque = 1`): addressed as `/<pass>/` (list), `/<pass>/<video_hash>` (player), `/<pass>/<video_hash>/file.<ext>` and `/<pass>/<video_hash>/<height>/index.m3u8` / `<n>.ts`, handled in opaque.go ahead of the mux; the request log masks the token. Passes made before that are old-style (`?pass=` or cookie, `/<file>?watch=1` for the player) and are not accepted on new addresses, nor new passes on old ones
 
 ## Code Quality Assessment
 

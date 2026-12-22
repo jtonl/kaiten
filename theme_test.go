@@ -28,17 +28,20 @@ var legacyColours = regexp.MustCompile(`(?i)#(f3f3f3|ddd|b00020|666|333|fff|888|
 
 func TestThemePalette(t *testing.T) {
 	server, _ := newAuthServer(t)
-	token, _, err := server.auth.CreatePass("guest", []string{"film.mp4"})
+	token := createLegacyPass(t, server.auth, "guest", "film.mp4")
+	newToken, newPass, err := server.auth.CreatePass("guest", []string{"film.mp4"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	session, _ := adminLogin(t, server)
 	pages := map[string]string{
-		"gate":   do(server, http.MethodGet, "/", nil).Body.String(),
-		"login":  do(server, http.MethodGet, "/admin", nil).Body.String(),
-		"admin":  do(server, http.MethodGet, "/admin", nil, session).Body.String(),
-		"list":   do(server, http.MethodGet, "/?pass="+token, nil).Body.String(),
-		"player": do(server, http.MethodGet, "/film.mp4?watch=1&pass="+token, nil).Body.String(),
+		"gate":               do(server, http.MethodGet, "/", nil).Body.String(),
+		"login":              do(server, http.MethodGet, "/admin", nil).Body.String(),
+		"admin":              do(server, http.MethodGet, "/admin", nil, session).Body.String(),
+		"list":               do(server, http.MethodGet, "/?pass="+token, nil).Body.String(),
+		"player":             do(server, http.MethodGet, "/film.mp4?watch=1&pass="+token, nil).Body.String(),
+		"list (new-style)":   do(server, http.MethodGet, "/"+newToken+"/", nil).Body.String(),
+		"player (new-style)": do(server, http.MethodGet, "/"+newToken+"/"+newPass.Hashes["film.mp4"], nil).Body.String(),
 	}
 	for name, body := range pages {
 		if !strings.Contains(body, "<html") {
