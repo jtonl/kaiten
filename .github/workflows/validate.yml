@@ -12,7 +12,7 @@ on:
 
 jobs:
   test:
-    runs-on: [self-hosted, krieg]
+    runs-on: ubuntu-latest
     
     strategy:
       fail-fast: false
@@ -27,8 +27,8 @@ jobs:
       with:
         go-version: ${{ matrix.go-version }}
     
-    - name: Check ffmpeg
-      run: ffmpeg -hide_banner -version | head -1 && ffprobe -hide_banner -version | head -1
+    - name: Install ffmpeg
+      run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
     - name: Verify dependencies
       run: go mod verify
