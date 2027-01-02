@@ -18,6 +18,7 @@ import (
 //	/{pass}/                          the pass's list
 //	/{pass}/{hash}                    the player
 //	/{pass}/{hash}/file.<ext>         the original file
+//	/{pass}/{hash}/en.vtt             its subtitle
 //	/{pass}/{hash}/{height}/index.m3u8  a rendition's playlist
 //	/{pass}/{hash}/{height}/{n}.ts    one segment of it
 //
@@ -108,7 +109,11 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 
 	switch {
 	case len(parts) == 1:
-		s.renderPlayer(w, fullPath, name, s.auth.TitleFor(name), "/"+token+"/", base+"/file"+fileExt(name), func(height int) string {
+		var subtitle *playerSubtitle
+		if s.subtitles != nil {
+			subtitle = &playerSubtitle{Src: base + "/" + subtitleFile, Language: "en", Label: "English"}
+		}
+		s.renderPlayer(w, fullPath, name, s.auth.TitleFor(name), "/"+token+"/", base+"/file"+fileExt(name), subtitle, func(height int) string {
 			return base + "/" + strconv.Itoa(height) + "/index.m3u8"
 		})
 	case len(parts) == 2 && parts[1] == "file"+fileExt(name):
@@ -120,6 +125,8 @@ func (s *VideoServer) serveOpaque(w http.ResponseWriter, r *http.Request, token,
 		s.serveFile(w, r, fullPath, fi)
 	case len(parts) == 2 && parts[1] == "thumb.jpg":
 		s.serveThumbnail(w, r, fullPath)
+	case len(parts) == 2 && parts[1] == subtitleFile:
+		s.serveSubtitle(w, r, fullPath, name)
 	case len(parts) == 3 && heightPattern.MatchString(parts[1]):
 		height, _ := strconv.Atoi(parts[1])
 		if parts[2] == "index.m3u8" {

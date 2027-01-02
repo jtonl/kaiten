@@ -288,11 +288,12 @@ func (l *agyLookup) freshWorkDir() error {
 	return nil
 }
 
-// agyEnv is kaiten's own environment without the admin password.
+// agyEnv is kaiten's own environment without its secrets.
 func agyEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if len(kv) >= len("KAITEN_ADMIN_PASSWORD=") && strings.EqualFold(kv[:len("KAITEN_ADMIN_PASSWORD=")], "KAITEN_ADMIN_PASSWORD=") {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.EqualFold(name, "KAITEN_ADMIN_PASSWORD") || strings.EqualFold(name, "OPENSUBTITLES_COM_TOKEN") {
 			continue
 		}
 		out = append(out, kv)

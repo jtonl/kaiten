@@ -65,6 +65,7 @@ type MediaInfo struct {
 	VideoCodec string
 	AudioCodec string // empty when there is no audio stream
 	PixFmt     string
+	FPS        float64 // 0 when unknown
 	HDR        bool
 }
 
@@ -254,6 +255,7 @@ type probeOutput struct {
 		Height        int    `json:"height"`
 		PixFmt        string `json:"pix_fmt"`
 		ColorTransfer string `json:"color_transfer"`
+		FrameRate     string `json:"avg_frame_rate"`
 	} `json:"streams"`
 }
 
@@ -278,7 +280,7 @@ func (t *Transcoder) Probe(src string) (MediaInfo, error) {
 	}
 
 	out, err := exec.Command(t.ffprobe, "-v", "error", "-print_format", "json",
-		"-show_entries", "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_transfer", src).Output()
+		"-show_entries", "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,color_transfer,avg_frame_rate", src).Output()
 	if err != nil {
 		return MediaInfo{}, fmt.Errorf("ffprobe: %w", err)
 	}
@@ -291,6 +293,7 @@ func (t *Transcoder) Probe(src string) (MediaInfo, error) {
 		switch {
 		case st.CodecType == "video" && info.VideoCodec == "":
 			info.VideoCodec, info.Width, info.Height, info.PixFmt = st.CodecName, st.Width, st.Height, st.PixFmt
+			info.FPS = frameRate(st.FrameRate)
 			info.HDR = st.ColorTransfer == "smpte2084" || st.ColorTransfer == "arib-std-b67"
 		case st.CodecType == "audio" && info.AudioCodec == "":
 			info.AudioCodec = st.CodecName
@@ -301,6 +304,17 @@ func (t *Transcoder) Probe(src string) (MediaInfo, error) {
 	t.probes[key] = info
 	t.mu.Unlock()
 	return info, nil
+}
+
+// frameRate reads ffprobe's "24000/1001".
+func frameRate(s string) float64 {
+	num, den, _ := strings.Cut(s, "/")
+	n, err1 := strconv.ParseFloat(num, 64)
+	d, err2 := strconv.ParseFloat(den, 64)
+	if err1 != nil || err2 != nil || d == 0 {
+		return 0
+	}
+	return n / d
 }
 
 func (t *Transcoder) dirFor(src string, q Quality) (string, error) {

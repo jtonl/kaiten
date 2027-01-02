@@ -30,6 +30,7 @@ type VideoServer struct {
 	startTime  time.Time
 	auth       *Auth       // nil serves the library without access control
 	transcoder *Transcoder // nil when ffmpeg is not installed
+	subtitles  *Subtitles  // nil when no OpenSubtitles key is set
 	publicURL  *url.URL    // where clients should reach kaiten; nil accepts any address
 }
 
@@ -741,6 +742,7 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
     <script>
         var sources = {{.Sources}};
         var current = {{.Default}};
+        var subtitle = {{.Subtitle}};
         document.getElementById('direct').textContent = new URL(sources[0].src, location.href).href;
 
         var skipSeconds = 10;
@@ -915,6 +917,17 @@ var playerTmpl = template.Must(template.New("player").Parse(`<!DOCTYPE html>
             }
         });
 
+        // Asked for before it is added, so that the captions button only appears
+        // when there is a subtitle; the first visit may wait for a download.
+        if (subtitle) fetch(subtitle.src).then(function (response) {
+            if (!response.ok) return;
+            player.ready(function () {
+                // true keeps the track when the quality, and so the source, changes.
+                var element = player.addRemoteTextTrack({ kind: 'subtitles', src: subtitle.src, srclang: subtitle.srclang, label: subtitle.label, default: true }, true);
+                element.track.mode = 'showing';
+            });
+        }).catch(function () {});
+
         select(current, 0);
     </script>
 </body>
@@ -927,15 +940,16 @@ func (s *VideoServer) servePlayer(w http.ResponseWriter, r *http.Request, fullPa
 
 	// The pass rides in the URLs as well as the cookie so the direct link
 	// shown on the page works when pasted into an external player.
-	s.renderPlayer(w, fullPath, name, path.Base(name), "/", withPass(r, file), func(height int) string {
+	s.renderPlayer(w, fullPath, name, path.Base(name), "/", withPass(r, file), nil, func(height int) string {
 		return withPass(r, file+"?hls="+strconv.Itoa(height))
 	})
 }
 
 // renderPlayer writes the player page for the file at fullPath, headed by
 // title. original is the
-// address of the untouched file and rendition the address of a playlist.
-func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, title, back, original string, rendition func(height int) string) {
+// address of the untouched file, subtitle what to show over it (nil for none)
+// and rendition the address of a playlist.
+func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, title, back, original string, subtitle *playerSubtitle, rendition func(height int) string) {
 	sources := []playerSource{{Label: "Original", Src: original, Type: originalType(name)}}
 	def := 0
 	if s.transcoder != nil {
@@ -955,11 +969,12 @@ func (s *VideoServer) renderPlayer(w http.ResponseWriter, fullPath, name, title,
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	playerTmpl.Execute(w, struct {
-		Title   string
-		Back    string
-		Sources []playerSource
-		Default int
-	}{title, back, sources, def})
+		Title    string
+		Back     string
+		Sources  []playerSource
+		Default  int
+		Subtitle *playerSubtitle
+	}{title, back, sources, def, subtitle})
 }
 
 type FileInfo struct {
@@ -1058,6 +1073,23 @@ func main() {
 		defer transcoder.Close()
 		server.transcoder = transcoder
 		fmt.Printf("Transcode cache: %s\n", transcoder.cacheDir)
+	}
+
+	if key := strings.TrimSpace(os.Getenv("OPENSUBTITLES_COM_TOKEN")); key != "" {
+		fps := func(src string) float64 {
+			if server.transcoder == nil {
+				return 0
+			}
+			info, _ := server.transcoder.Probe(src)
+			return info.FPS
+		}
+		if subtitles, err := NewSubtitles(key, cacheDir, fps); err != nil {
+			log.Printf("OPENSUBTITLES_COM_TOKEN is set but subtitles stay off: %v", err)
+		} else {
+			defer subtitles.Close()
+			server.subtitles = subtitles
+			fmt.Println("Subtitles: from OpenSubtitles.com, fetched when a file is first opened")
+		}
 	}
 
 	if program := os.Getenv("KAITEN_AGY"); program != "" {
