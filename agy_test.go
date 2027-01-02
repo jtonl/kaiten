@@ -412,7 +412,7 @@ func TestAgyCallShape(t *testing.T) {
 }
 
 func TestAgyEnvWithoutPassword(t *testing.T) {
-	got := agyEnv([]string{"A=1", "KAITEN_ADMIN_PASSWORD=x", "KAITEN_ADMIN_PASSWORD_FILE=y", "B=2"})
+	got := agyEnv([]string{"A=1", "KAITEN_ADMIN_PASSWORD=x", "KAITEN_ADMIN_PASSWORD_FILE=y", "OPENSUBTITLES_COM_TOKEN=z", "B=2"})
 	if strings.Join(got, ",") != "A=1,KAITEN_ADMIN_PASSWORD_FILE=y,B=2" {
 		t.Errorf("got %v", got)
 	}
